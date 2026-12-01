@@ -27,8 +27,8 @@ State this plan briefly before you write any code.
 
 - Follow the existing structure: static per-process checks in `GetStatic`, cross-process checks in the scan,
   desktop checks in `GetDesktops`.
-- New P/Invoke: use the `dotnet-pinvoke` skill. Use `W` functions and `SafeHandle`, and check every return value.
-  Look up signatures with the `microsoft-learn` MCP server, not from memory.
+- New P/Invoke: use `W` functions and `SafeHandle`, and check every return value. Look up signatures with the
+  `microsoft-learn` MCP server, not from memory. If the `dotnet-pinvoke` skill is installed, follow it as well.
 - No NuGet packages. Targets .NET Framework 4.8.
 
 ## 3. Test (`tests/AntiHVNC.Tests/EngineTests.cs`)

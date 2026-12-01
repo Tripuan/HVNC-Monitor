@@ -52,4 +52,5 @@ written in the imperative ("Detect X", "Fix Y"). Releases are `vX.Y.Z` tags push
 
 - Hooks (`.claude/settings.json`): project-rule guard before edits; PSScriptAnalyzer after `.ps1` edits.
 - Agents: `engine-parity-reviewer` (C# vs PowerShell vs notes table), `detection-safety-reviewer` (pre-PR rules check).
-- MCP: `microsoft-learn` for Win32 / .NET Framework docs. Skill `dotnet-pinvoke` for interop work.
+- MCP: `microsoft-learn` for Win32 / .NET Framework docs: look up P/Invoke signatures there, not from memory.
+  If you have the (personal, not in this repo) `dotnet-pinvoke` skill installed, use it for interop work too.

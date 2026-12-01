@@ -19,8 +19,10 @@ try {
         }
     }
 
-    $generated = '(^|/)(AntiHVNC\.exe|intel\.json(\.sha256|\.download)?|intel\.local\.json|trusted\.json)$|(^|/)(logs|bin|obj|TestResults)/'
-    if ($p -match $generated) {
+    # build output anywhere; the monitor's local data files anywhere except under tests/ (fixtures may reuse the names)
+    $buildOutput = '(^|/)(AntiHVNC\.exe$|(logs|bin|obj|TestResults)/)'
+    $localData = '(^|/)(intel\.json(\.sha256|\.download)?|intel\.local\.json|trusted\.json)$'
+    if ($p -match $buildOutput -or ($p -match $localData -and $p -notmatch '(^|/)tests/')) {
         [Console]::Error.WriteLine("Blocked: $path is generated or local data (build output, threat data, logs or the user's trust list), not source. Change the code that produces it instead.")
         exit 2
     }
