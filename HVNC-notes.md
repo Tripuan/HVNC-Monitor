@@ -146,6 +146,8 @@ Command-line options of `AntiHVNC.exe`:
 - `--no-elevate`: don't ask for Administrator.
 - `--interval N`: seconds between scans (1–60). Overrides the interval chosen in Settings (default 3).
 - `--report file.csv`: run one scan without the window, write the CSV plus `file.csv.summary.txt`. Exit code 0 = green, 1 = orange, 2 = red.
+- `--screenshot file.png` (with `--screenshot-settings` or `--screenshot-guide`): self-test images of the window,
+  the Settings dialog or the red-alert guide.
 - `--separate-instance`: for testing only - run even when a monitor is already running in this session.
 - `--background`: start hidden in the tray (the Start with Windows task uses this). Only one monitor runs per
   user session: starting the exe again brings the running one to the front.

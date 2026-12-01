@@ -197,6 +197,17 @@ namespace AntiHvnc
             catch { return ""; }
         });
 
+        /// <summary>True when the process now running under the row's PID is still the program the row describes
+        /// (same file name, and same path when both are known).</summary>
+        public static bool IsSameProgram(string runningName, string runningPath, Item row)
+        {
+            string want = System.IO.Path.GetFileNameWithoutExtension(row.Process ?? "");
+            if (!string.Equals(runningName, want, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!string.IsNullOrEmpty(runningPath) && !string.IsNullOrEmpty(row.Path))
+                return string.Equals(runningPath, row.Path, StringComparison.OrdinalIgnoreCase);
+            return true;
+        }
+
         public static string ComputeHash(string path)
         {
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))

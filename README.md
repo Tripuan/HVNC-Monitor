@@ -160,6 +160,25 @@ Command-line options:
 
 The release is not code-signed yet, so Windows SmartScreen may warn the first time you run it.
 
+## When it turns red
+
+Click **What should I do?** in the red banner (or **What to do** on a red row). The guide adapts to the finding and
+has buttons for each step. In short:
+
+1. **Stop using this PC for anything sensitive:** no banking, email or shopping sign-ins on it for now. On a work
+   or school PC, tell your IT or security contact right away.
+2. **Disconnect it from the internet:** unplug the cable or turn off Wi-Fi. The monitor keeps watching.
+3. **Keep the evidence:** export a report and keep the `logs` folder. Don't restart before this.
+4. **Stop the program** (for a hidden desktop: the programs listed on it). This only stops it for now.
+5. **Scan the PC:** a Full scan, then the Microsoft Defender Offline scan, in Windows Security (slightly older
+   definitions while offline are still better than reconnecting).
+6. **From another device,** change your email password first, then banking and other accounts, sign out of
+   other sessions, turn on two-step verification, and call your bank about recent payments.
+7. **If it comes back, or you are unsure,** get professional help. After a confirmed infection, the surest
+   fix is reinstalling Windows: back up only documents and photos (not programs or scripts) and scan the backup.
+
+A red finding is a strong sign, not proof, but treat it as real until you know otherwise.
+
 ## Testing the red alerts safely
 
 `tests\Run red-threat test.cmd` imitates HVNC signs **without any malware** for 60 seconds, then cleans up:
