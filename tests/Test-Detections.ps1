@@ -85,8 +85,10 @@ function Invoke-PowerShellEngine([string]$outJson) {
 }
 
 # ---------------------------------------------------------------- compare
-function Test-Expectations([string]$engineName, $rows, $expected) {
+function Test-Expectations([string]$engineName, [string]$engineKey, $rows, $expected) {
     $failed = 0
+    # some checks exist only in the exe (e.g. the process-start watcher): skip them for the other engine
+    $expected = @($expected | Where-Object { -not $_.engines -or (($_.engines -split ',') -contains $engineKey) })
     foreach ($e in $expected) {
         $cands = @($rows | Where-Object {
                 $_.Category -eq $e.category -and $_.Program -eq $e.program -and ($e.port -eq 0 -or $_.Port -eq $e.port)
@@ -110,6 +112,17 @@ $exitCode = 2
 try {
     if ($Engine -ne 'PowerShell' -and -not (Test-Path -LiteralPath $Exe)) { throw "AntiHVNC.exe not found: $Exe (build first)" }
 
+    # The exe watches process starts from before the simulator runs, so it also sees programs that only live
+    # for a moment (ShortLivedLauncher). It scans when we create <report>.scan-now.
+    $csv = Join-Path $OutDir 'exe-report.csv'
+    $exeRun = $null
+    if ($Engine -ne 'PowerShell') {
+        Remove-Item -LiteralPath "$csv.scan-now" -Force -ErrorAction SilentlyContinue
+        Write-Step 'Exe engine: watching process starts (AntiHVNC.exe --report --watch-seconds)'
+        $exeRun = Start-Process -FilePath $Exe -ArgumentList @('--report', "`"$csv`"", '--watch-seconds', '600') -PassThru
+        Start-Sleep -Seconds 3
+    }
+
     Write-Step "Starting the simulator: $($Scenario -join ', ')"
     $simArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $PSScriptRoot 'Simulate-RedThreats.ps1')`"",
         '-Scenario', ($Scenario -join ','), '-Seconds', '900', '-ExpectFile', "`"$expectFile`"", '-StopFile', "`"$stopFile`"")
@@ -127,18 +140,18 @@ try {
     Start-Sleep -Seconds $WarmupSeconds
 
     $failed = 0
-    if ($Engine -ne 'PowerShell') {
+    if ($exeRun) {
         Write-Step 'Exe engine (AntiHVNC.exe --report)'
-        $csv = Join-Path $OutDir 'exe-report.csv'
-        $p = Start-Process -FilePath $Exe -ArgumentList @('--report', "`"$csv`"") -Wait -PassThru
-        Write-Host "  exit code $($p.ExitCode) (2 = red expected)"
-        if ($p.ExitCode -eq 3 -or -not (Test-Path -LiteralPath $csv)) { throw "AntiHVNC.exe --report failed (exit $($p.ExitCode))" }
-        $failed += Test-Expectations 'Exe engine' @(ConvertFrom-ExeReport $csv) $expected
-        if ($p.ExitCode -ne 2) { Write-Host '  FAIL  overall result is not red' -ForegroundColor Red; $failed++ }
+        [IO.File]::WriteAllText("$csv.scan-now", 'go', $utf8)
+        if (-not $exeRun.WaitForExit(180000)) { try { $exeRun.Kill() } catch {}; throw 'AntiHVNC.exe --report did not finish within 3 minutes' }
+        Write-Host "  exit code $($exeRun.ExitCode) (2 = red expected)"
+        if ($exeRun.ExitCode -eq 3 -or -not (Test-Path -LiteralPath $csv)) { throw "AntiHVNC.exe --report failed (exit $($exeRun.ExitCode))" }
+        $failed += Test-Expectations 'Exe engine' 'exe' @(ConvertFrom-ExeReport $csv) $expected
+        if ($exeRun.ExitCode -ne 2) { Write-Host '  FAIL  overall result is not red' -ForegroundColor Red; $failed++ }
     }
     if ($Engine -ne 'Exe') {
         Write-Step 'PowerShell engine (HvncEngine.ps1)'
-        $failed += Test-Expectations 'PowerShell engine' (Invoke-PowerShellEngine (Join-Path $OutDir 'ps-engine.json')) $expected
+        $failed += Test-Expectations 'PowerShell engine' 'ps' (Invoke-PowerShellEngine (Join-Path $OutDir 'ps-engine.json')) $expected
     }
 
     $exitCode = if ($failed -eq 0) { 0 } else { 1 }
@@ -148,6 +161,7 @@ catch {
     $exitCode = 2
 }
 finally {
+    if ($exeRun -and -not $exeRun.HasExited) { try { $exeRun.Kill() } catch {} }
     if ($sim) {
         Write-Step 'Stopping the simulator (clean-up)'
         [IO.File]::WriteAllText($stopFile, 'stop', $utf8)
