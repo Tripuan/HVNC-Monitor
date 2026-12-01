@@ -73,6 +73,7 @@ which also cites MITRE ATT&CK and Elastic Security Labs. The notes below are par
 | PureRAT / PureHVNC ports 56001-56003 | Any connection on these ports | Red |
 | RAT families listed in the article | Default ports of Remcos 2404, Quasar 4782, njRAT 5552, AsyncRAT/VenomRAT 6606/7707/8808, XWorm 7000 | Red if the program is untrusted, otherwise Orange |
 | Remote-control sessions | RDP 3389, VNC 5800/5900-5903, TeamViewer 5938, AnyDesk 6568/7070, RustDesk 21115-21119, Radmin 4899, WinRM 5985/5986, SSH 22 | Orange |
+| Known C2 servers (exe only) | Remote IP:port or DNS name is on the threat data list (abuse.ch ThreatFox + Feodo Tracker, updated daily). The program that made the connection turns red too | Red (confidence ≥ 75 %), Orange (lower confidence, or same IP on another port) |
 
 The RAT default ports and remote-tool ports come from general knowledge, not from the article. Attackers can
 change ports, so the program and signature checks matter more than the port.
@@ -127,6 +128,25 @@ Command-line options of `AntiHVNC.exe`:
 - `--no-elevate`: don't ask for Administrator.
 - `--interval N`: seconds between scans (1–60, default 3).
 - `--report file.csv`: run one scan without the window, write the CSV plus `file.csv.summary.txt`. Exit code 0 = green, 1 = orange, 2 = red.
+- `--update-intel`: download the latest threat data and exit (0 = OK, 3 = failed; details in `logs\intel-update.log`).
+  Combine with `--report` to update first, then scan. `--intel-url https://...` uses another copy of `intel.json`.
+
+## Threat data (known attacker servers)
+
+- **Sources:** [abuse.ch ThreatFox](https://threatfox.abuse.ch) (command-and-control IP:port and domains of the
+  last 7 days, confidence ≥ 50 %) and [Feodo Tracker](https://feodotracker.abuse.ch) (botnet C2 IPs). Both are CC0.
+- **Build:** the GitHub workflow `threat-intel.yml` runs `tools\Build-ThreatIntel.ps1` every day at 04:23 UTC and
+  publishes `intel.json` + `intel.json.sha256` on the `threat-intel` pre-release. ThreatFox needs the repository
+  secret `ABUSECH_AUTH_KEY` (free key from https://auth.abuse.ch/); without it only Feodo Tracker is used.
+- **Use:** the **Update threat data** button (or `--update-intel`) downloads the file next to `AntiHVNC.exe`,
+  checks its SHA256 and format, and only then replaces the old one. Nothing about the PC is sent: all
+  comparisons are local. Without the file, the monitor works exactly as before.
+- **Your own list:** put `intel.local.json` (same format) next to the exe; it is merged and never overwritten.
+  Example: `{"format":1,"servers":[{"ip":"203.0.113.5","port":4444,"family":"Pentest box","confidence":100}],"domains":[]}`
+- **Limits:** the list only knows servers someone has already reported, and many C2 servers live for hours.
+  A connection that is *not* on the list is not proof of anything. The status bar says when the data is more
+  than 7 days old. GitHub pauses scheduled workflows after 60 days without commits; run it by hand from the
+  Actions tab if that happens.
 
 Differences from the PowerShell version:
 

@@ -226,6 +226,7 @@
                   ToolTip="Administrator rights let the monitor check system and elevated programs too."/>
           <Button x:Name="BtnScan" Style="{StaticResource BannerButton}" Content="Scan now"/>
           <Button x:Name="BtnPause" Style="{StaticResource BannerButton}" Content="Pause"/>
+          <Button x:Name="BtnIntel" Style="{StaticResource BannerButton}" Content="Update threat data"/>
           <Button x:Name="BtnExport" Style="{StaticResource BannerButton}" Content="Export report"/>
           <Button x:Name="BtnLogs" Style="{StaticResource BannerButton}" Content="Logs"/>
         </StackPanel>

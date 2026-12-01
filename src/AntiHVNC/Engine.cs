@@ -119,7 +119,12 @@ namespace AntiHvnc
         private HashSet<string> _prevHidden = new HashSet<string>();
         private Dictionary<string, string> _trust = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private long _trustStamp = -1;
+        private ThreatIntel _intel = ThreatIntel.Empty;
+        private long _intelStamp = -1;
         private int _tick;
+
+        /// <summary>Known attacker servers currently loaded (intel.json + intel.local.json).</summary>
+        public ThreatIntel Intel => _intel;
         private readonly object _logLock = new object();
 
         public Engine(string baseDir)
@@ -472,6 +477,23 @@ namespace AntiHvnc
             return items;
         }
 
+        // ------------------------------------------------------------------ threat data (known C2 servers)
+        /// <summary>Reloads intel.json / intel.local.json when either file changed. Cheap enough to call every scan.</summary>
+        public void ReloadIntelIfChanged()
+        {
+            long stamp = ThreatIntel.Stamp(BaseDir);
+            if (stamp == _intelStamp) return;
+            _intelStamp = stamp;
+            _intel = ThreatIntel.Load(BaseDir);
+        }
+
+        /// <summary>Used by tests and by the update button to swap in a freshly downloaded list.</summary>
+        public void SetIntel(ThreatIntel intel)
+        {
+            _intel = intel ?? ThreatIntel.Empty;
+            _intelStamp = ThreatIntel.Stamp(BaseDir);
+        }
+
         // ------------------------------------------------------------------ connections
         private void UpdateDns()
         {
@@ -527,7 +549,15 @@ namespace AntiHvnc
                 }
                 Ports.TryGetValue(svcPort, out var port);
 
-                bool include = port != null || ((plevel == "Red" || plevel == "Orange") && scope != "Loopback");
+                // known attacker server? (threat data from ThreatFox / Feodo Tracker, compared locally)
+                ThreatIntel.Hit hit = null;
+                if (state != "Listen")
+                {
+                    _dns.TryGetValue(ra, out var dnsName);
+                    hit = _intel.Match(ra, rp, dnsName);
+                }
+
+                bool include = hit != null || port != null || ((plevel == "Red" || plevel == "Orange") && scope != "Loopback");
                 if (state == "Listen" && scope == "Loopback" && (port == null || port.Kind == "Web")) include = false;
                 if (!include) continue;
 
@@ -575,8 +605,22 @@ namespace AntiHvnc
                 }
                 else if (state == "Listen")
                     why.Add(new Reason(plevel, "Untrusted program is listening for incoming connections on port " + lp));
-                else
+                else if (hit == null)
                     why.Add(new Reason(plevel, "Untrusted program is talking to the " + scope + " on port " + rp));
+
+                string threat = null;
+                if (hit != null)
+                {
+                    threat = hit.Describe();
+                    level = MaxLevel(new[] { new Reason(hit.Level, "") }, level);
+                    why.Insert(0, new Reason(hit.Level, threat));
+                    if (!string.IsNullOrEmpty(hit.Ref)) why.Insert(1, new Reason("Info", "Threat report: " + hit.Ref, true));
+                    if (port == null || port.Kind == "Web")
+                    {
+                        kind = "C2";
+                        svcName = (string.IsNullOrEmpty(hit.Family) ? "malware" : hit.Family) + " C2" + (port != null ? " over " + port.Name : "");
+                    }
+                }
 
                 if (pi != null && !string.IsNullOrEmpty(pi.Reasons))
                     foreach (var line in pi.Reasons.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries))
@@ -607,7 +651,8 @@ namespace AntiHvnc
                     CommandLine = pi?.CommandLine, Desktop = pi?.Desktop,
                     Direction = dir, Local = (la.Contains(":") ? "[" + la + "]" : la) + ":" + lp, Remote = remote, RemoteHost = hostText,
                     Port = svcPort, Service = svcName, Kind = kind, State = state,
-                    Summary = summary, Reasons = string.Join("\r\n", connLines)
+                    Summary = summary, Reasons = string.Join("\r\n", connLines),
+                    Threat = threat, ThreatLevel = hit?.Level
                 };
                 byKey[ck] = item;
                 items.Add(item);
@@ -632,6 +677,7 @@ namespace AntiHvnc
                 snap.Events.Add(NewEvent("Gray", "Monitoring started. Administrator: " + (IsAdmin ? "yes." : "no - some programs cannot be verified.")));
 
             ReadUserTrust();
+            ReloadIntelIfChanged();
 
             // 1. processes
             var raw = Native.GetProcesses();
@@ -721,6 +767,18 @@ namespace AntiHvnc
             snap.Connections.AddRange(GetConnections(procIndex));
             snap.Desktops.AddRange(desktops);
 
+            // a program talking to a known attacker server is itself suspicious
+            foreach (var c in snap.Connections.Where(c => c.Threat != null))
+            {
+                if (!procIndex.TryGetValue(c.Pid, out var p)) continue;
+                string line = "[" + Tag[c.ThreatLevel] + "] " + c.Threat + " (" + c.Remote + ")";
+                if (p.Reasons != null && p.Reasons.Contains(line)) continue;
+                p.Reasons = string.IsNullOrEmpty(p.Reasons) ? line : line + "\r\n" + p.Reasons;
+                if (Sev[c.ThreatLevel] > Sev[p.Level]) { p.Level = c.ThreatLevel; p.Summary = c.Threat; }
+            }
+            snap.KnownC2 = snap.Connections.Count(c => c.Threat != null);
+            snap.IntelStatus = _intel.StatusText(DateTime.UtcNow);
+
             // 8. counts and health
             foreach (var i in snap.Processes)
             {
@@ -729,7 +787,7 @@ namespace AntiHvnc
             foreach (var i in snap.Connections)
             {
                 switch (i.Level) { case "Red": snap.ConnRed++; break; case "Orange": snap.ConnOrange++; break; case "Gray": snap.ConnGray++; break; default: snap.ConnGreen++; break; }
-                if (i.Kind == "Remote" || i.Kind == "Rat" || i.Kind == "Malware")
+                if (i.Kind == "Remote" || i.Kind == "Rat" || i.Kind == "Malware" || i.Kind == "C2")
                 {
                     snap.RemoteAccess++;
                     if (i.Level == "Red") snap.RemoteRed++;
@@ -756,6 +814,8 @@ namespace AntiHvnc
                 (snap.ProcOrange + snap.ConnOrange) + " unknown",
                 snap.Web443 + " connections on 443 (" + snap.Web443Trusted + " trusted)",
                 snap.RemoteAccess + " remote-access");
+            if (snap.KnownC2 > 0)
+                snap.Subline = snap.KnownC2 + " connection(s) to KNOWN ATTACKER SERVERS   |   " + snap.Subline;
             if (snap.ProcGray > 0 && !IsAdmin)
                 snap.Subline += "\n" + snap.ProcGray + " programs could not be checked - restart as Administrator for a full check.";
 

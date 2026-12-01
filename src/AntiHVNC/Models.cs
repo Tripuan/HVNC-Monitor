@@ -29,6 +29,9 @@ namespace AntiHvnc
         public string Summary { get; set; }
         public string Reasons { get; set; }
         public int Count { get; set; }
+        /// <summary>Set when the remote end is on the threat-data list (known attacker server).</summary>
+        public string Threat { get; set; }
+        public string ThreatLevel { get; set; }
 
         public string CountText => Count > 1 ? "x" + Count : "";
         public int LevelRank => Rank(Level);
@@ -119,7 +122,10 @@ namespace AntiHvnc
         public int ProcRed, ProcOrange, ProcGreen, ProcGray;
         public int ConnRed, ConnOrange, ConnGreen, ConnGray;
         public int HiddenDesktops, RemoteAccess, RemoteRed, Web443, Web443Trusted, Web443Red, Web443Orange;
+        /// <summary>Connections whose remote end is a known attacker server (threat data).</summary>
+        public int KnownC2;
         public string Health, Headline, Subline;
+        public string IntelStatus;
     }
 
     internal static class UiSync

@@ -1,0 +1,5 @@
+[
+  { "ip_address": "198.51.100.20", "port": 8080, "status": "online", "hostname": null, "as_number": 64500, "as_name": "EXAMPLE", "country": "US", "first_seen": "2026-10-01 10:00:00", "last_online": "2026-11-30", "malware": "Emotet" },
+  { "ip_address": "198.51.100.21", "port": 443, "status": "offline", "hostname": null, "as_number": 64500, "as_name": "EXAMPLE", "country": "US", "first_seen": "2026-10-01 10:00:00", "last_online": "2026-11-01", "malware": "QakBot" },
+  { "ip_address": "203.0.113.10", "port": 56001, "status": "offline", "hostname": null, "as_number": 64500, "as_name": "EXAMPLE", "country": "US", "first_seen": "2026-10-01 10:00:00", "last_online": "2026-11-01", "malware": "PureHVNC" }
+]
