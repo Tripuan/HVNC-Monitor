@@ -57,7 +57,7 @@ which also cites MITRE ATT&CK and Elastic Security Labs. The notes below are par
 
 ## How each point maps to the tool
 
-| Article point | Check in `HvncEngine.ps1` | Colour |
+| Article point | Check (`Engine.cs` and `HvncEngine.ps1` unless marked exe only) | Colour |
 |---|---|---|
 | CreateDesktop creates a hidden desktop | Lists all desktops in your session; anything but Default / Winlogon / Disconnect / Screen-saver | Red |
 | SetThreadDesktop plus programs on it | Lists the programs that have windows on each hidden desktop | Red |
@@ -66,15 +66,20 @@ which also cites MITRE ATT&CK and Elastic Security Labs. The notes below are par
 | Browser / Explorer started by an unusual parent | Parent is rundll32, regsvr32, mshta, wscript, cscript, powershell, msiexec, etc., or an unsigned program | Red (cmd.exe = Orange) |
 | Second browser on the same profile | Two main browser processes on one user-data folder, seen in 2 scans in a row | Red |
 | Cloned browser profile | Browser profile folder inside Temp | Orange |
-| Browser started with remote debugging | `--remote-debugging-port` / `--remote-debugging-pipe` | Red (WebView2 = Orange) |
+| Browser started with remote debugging | `--remote-debugging-port` / `--remote-debugging-pipe` on the main browser process (its helper processes inherit the switch and are not flagged again) | Red (WebView2 = Orange) |
+| Hidden browser window | Main browser process started with `--headless` | Orange |
 | mstsc.exe outside System32 | Also any Windows system file name running outside C:\Windows | Red |
+| Unsigned program in a user folder | Program is not signed (and not a Store app or trusted by you) and runs from AppData / Temp / Downloads / Desktop / ProgramData / Public | Orange |
+| Tampered or stolen-certificate program | Signature is broken (file changed after signing) or the signing certificate is revoked or distrusted by Windows (for a signature that is not valid, the signer's certificate is checked against the local revocation cache and Windows' list of distrusted certificates; never online, so a revocation Windows has not cached yet is not seen) | Red |
+| Explaining green | Valid signature, a Microsoft Store package, a file you marked as trusted (hash must still match), or AntiHVNC.exe itself (exe only - its own code mentions CreateDesktop) | Green |
 | HVNC DLL injected into the browser | Unsigned DLLs from user folders loaded into browsers / Explorer (checked every ~30 s) | Red |
 | C2 on port 443 | Every connection on 443 / 8443 with its program, signer and host | Colour of the program |
+| C2 on any other port | Unknown or untrusted program with an outgoing connection to the Internet / LAN, or listening for incoming connections, on a port that is not in this table | Colour of the program |
 | PureRAT / PureHVNC ports 56001-56003 | Any connection on these ports | Red |
 | RAT families listed in the article | Default ports of Remcos 2404, Quasar 4782, njRAT 5552, AsyncRAT/VenomRAT 6606/7707/8808, XWorm 7000 | Red if the program is untrusted, otherwise Orange |
 | Remote-control sessions | RDP 3389, VNC 5800/5900-5903, TeamViewer 5938, AnyDesk 6568/7070, RustDesk 21115-21119, Radmin 4899, WinRM 5985/5986, SSH 22 | Orange |
 | Known malware file (exe only) | SHA256 of each running program (and of unsigned DLLs found in browsers / Explorer) is on the MalwareBazaar list of HVNC-capable families | Red |
-| Malicious / vulnerable driver (exe only) | SHA256 of each loaded kernel driver is on the LOLDrivers list (checked about once a minute); shown as a "Driver" row in the Programs tab | Red (malicious) / Orange (vulnerable, or unverified entry) |
+| Malicious / vulnerable driver (exe only) | SHA256 of each loaded kernel driver is on the LOLDrivers list (checked every 20 scans - about once a minute at the default 3 s interval - and right after an update); shown as a "Driver" row in the Programs tab | Red (malicious) / Orange (vulnerable, or unverified entry) |
 | Known C2 servers (exe only) | Remote IP:port or DNS name is on the threat data list (abuse.ch ThreatFox + Feodo Tracker, updated daily). The program that made the connection turns red too | Red (confidence ≥ 75 %), Orange (lower confidence, or same IP on another port) |
 
 The RAT default ports and remote-tool ports come from general knowledge, not from the article. Attackers can
@@ -90,7 +95,7 @@ change ports, so the program and signature checks matter more than the port.
 | `Start Anti-HVNC Monitor.cmd` | Starts `AntiHVNC.exe` (or the PowerShell version if the exe is missing). |
 | `src\AntiHVNC\` | C# source of the exe (`Engine.cs` = the checks above, `Native.cs` = Windows API calls, `MainWindow.xaml` = the window). |
 | `build.cmd` | Rebuilds `AntiHVNC.exe` from `src\` (needs the .NET SDK). |
-| `HvncEngine.ps1`, `HvncMonitorUI.ps1`, `HvncMonitor.ps1` | The original PowerShell version (same checks). Kept as a fallback and for the console mode. |
+| `HvncEngine.ps1`, `HvncMonitorUI.ps1`, `HvncMonitor.ps1` | The original PowerShell version (same checks, except the threat-data checks, which are exe only). Kept as a fallback and for the console mode. |
 | `AntiHVNC.sln`, `tests\AntiHVNC.Tests\` | Solution and xUnit tests (port table, options, trusted.json, signatures, a full scan). |
 | `.github\workflows\` | GitHub Actions: `ci.yml` (build + tests + smoke scan on every push / pull request) and `release.yml` (publishes a Release on a `v*` tag). |
 
@@ -168,5 +173,5 @@ Differences from the PowerShell version:
 
 - Signatures are checked with the Windows `WinVerifyTrust` API, including catalog-signed Windows files, and never go online.
 - Program paths and command lines are read directly with `PROCESS_QUERY_LIMITED_INFORMATION` instead of WMI.
-- It also flags a **revoked** signing certificate as red.
+- It has the threat-data checks (known C2 servers, malware files, bad drivers).
 - It recognises its own exe, because its code naturally mentions CreateDesktop / SetThreadDesktop.
