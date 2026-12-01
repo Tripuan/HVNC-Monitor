@@ -110,7 +110,9 @@ namespace AntiHvnc
             BtnCopy.Click += (s, e) => { if (!string.IsNullOrEmpty(DetailsBox.Text)) Clipboard.SetText(DetailsBox.Text); };
             BtnVT.Click += (s, e) => CheckVirusTotal();
             BtnTrust.Click += (s, e) => ToggleTrust();
-            BtnKill.Click += (s, e) => EndProcess();
+            BtnKill.Click += (s, e) => { if (_selected is Item sel) EndProcess(sel); };
+            BtnGuide.Click += (s, e) => OpenGuide(_selected as Item);
+            BtnWhatToDo.Click += (s, e) => OpenGuide(GuideItem());
 
             SetSelected(null);
             _settings = AppSettings.Load(_engine.BaseDir);
@@ -156,6 +158,13 @@ namespace AntiHvnc
                         // capture once the trusted list has been checked and drawn
                         dlg.TrustListReady.ContinueWith(_ =>
                             Dispatcher.BeginInvoke(new Action(() => { SaveScreenshot(dlg, _opt.Screenshot); dlg.Close(); ExitApp(); }), DispatcherPriority.ApplicationIdle));
+                    }
+                    else if (_opt.ScreenshotGuide)
+                    {
+                        var g = new RedAlertGuideWindow(GuideItem(), (a, i) => { }) { Owner = this, ShowActivated = false, Height = 1100 };
+                        g.ContentRendered += (s2, e2) =>
+                            Dispatcher.BeginInvoke(new Action(() => { SaveScreenshot(g, _opt.Screenshot); g.Close(); ExitApp(); }), DispatcherPriority.ApplicationIdle);
+                        g.Show();
                     }
                     else { SaveScreenshot(this, _opt.Screenshot); ExitApp(); }
                 };
@@ -378,6 +387,7 @@ namespace AntiHvnc
             BtnVT.IsEnabled = hasPath;
             BtnTrust.IsEnabled = hasPath;
             BtnKill.IsEnabled = it != null && it.Pid > 4;
+            BtnGuide.IsEnabled = it != null && it.Level == "Red";
             BtnTrust.Content = hasPath && (it.Signer ?? "").StartsWith("Trusted by you") ? "Remove trust" : "Trust this program";
         }
 
@@ -414,6 +424,7 @@ namespace AntiHvnc
             HealthIcon.Text = icon;
             HealthIcon.FontSize = icon == "OK" ? 20 : 30;
             HealthTitle.Text = s.Headline;
+            BtnWhatToDo.Visibility = s.Health == "Red" ? Visibility.Visible : Visibility.Collapsed;
             HealthSub.Text = s.Subline;
             Title = "Anti-HVNC Monitor - " + s.Headline;
 
@@ -564,9 +575,54 @@ namespace AntiHvnc
             catch (Exception ex) { Message("Could not update the trust list:\n" + ex.Message); }
         }
 
-        private void EndProcess()
+        // ------------------------------------------------------------------ red-alert guide
+        private RedAlertGuideWindow _guide;
+
+        /// <summary>The selected row if it is red, otherwise the most important red finding (hidden desktop first).</summary>
+        private Item GuideItem()
         {
-            if (!(_selected is Item i) || i.Pid <= 4) return;
+            if (_selected is Item sel && sel.Level == "Red") return sel;
+            var s = _lastSnap;
+            if (s == null) return null;
+            return s.Desktops.Concat(s.Processes).Concat(s.Connections).FirstOrDefault(i => i.Level == "Red");
+        }
+
+        private void OpenGuide(Item item)
+        {
+            _guide?.Close();
+            _guide = new RedAlertGuideWindow(item, RunGuideAction);
+            if (IsVisible) _guide.Owner = this;
+            _guide.Closed += (s, e) => _guide = null;
+            _guide.Show();
+        }
+
+        private void RunGuideAction(GuideAction action, Item item)
+        {
+            try
+            {
+                switch (action)
+                {
+                    case GuideAction.OpenNetworkSettings: OpenUri("ms-settings:network-status", "ncpa.cpl"); break;
+                    case GuideAction.OpenWindowsSecurity: OpenUri("windowsdefender://threat/", "ms-settings:windowsdefender"); break;
+                    case GuideAction.ExportReport: ExportReport(); break;
+                    case GuideAction.OpenLogs: Directory.CreateDirectory(_engine.LogDir); Process.Start("explorer.exe", "\"" + _engine.LogDir + "\""); break;
+                    case GuideAction.EndProcess: if (item != null) EndProcess(item); break;
+                    case GuideAction.CopyDetails: if (item != null) Clipboard.SetText(item.Details); break;
+                }
+            }
+            catch (Exception ex) { Message("That did not work:\n" + ex.Message); }
+        }
+
+        /// <summary>Opens a Windows settings page / app link (local only), with a fallback for older Windows.</summary>
+        private static void OpenUri(string uri, string fallback)
+        {
+            try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); }
+            catch (Exception) { Process.Start(new ProcessStartInfo(fallback) { UseShellExecute = true }); }
+        }
+
+        private void EndProcess(Item i)
+        {
+            if (i == null || i.Pid <= 4) return;
             string msg = "End process " + i.Process + " (PID " + i.Pid + ")?\n\n" + i.Path +
                          "\n\nUnsaved work in that program will be lost. This does not remove malware from the disk - run a full antivirus scan as well.";
             if (MessageBox.Show(this, msg, "End process", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;

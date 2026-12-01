@@ -20,6 +20,7 @@ namespace AntiHvnc
         public int ScreenshotTab;
         public int ScreenshotTile;   // 1-6: click that tile before the screenshot (self-test)
         public bool ScreenshotSettings;   // self-test: capture the Settings window instead of the main window
+        public bool ScreenshotGuide;      // self-test: capture the red-alert guide for the most important red finding
         /// <summary>Testing: run even if a monitor is already running in this session (skips the one-copy rule).</summary>
         public bool SeparateInstance;
         public string ReportFile;
@@ -49,6 +50,7 @@ namespace AntiHvnc
                     case "--update-intel": o.UpdateIntel = true; break;
                     case "--background": o.Background = true; break;
                     case "--screenshot-settings": o.ScreenshotSettings = true; break;
+                    case "--screenshot-guide": o.ScreenshotGuide = true; break;
                     case "--separate-instance": o.SeparateInstance = true; break;
                     case "--intel-url":
                         var u = Next();

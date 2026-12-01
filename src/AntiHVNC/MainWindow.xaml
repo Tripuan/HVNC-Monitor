@@ -220,6 +220,8 @@
           <TextBlock x:Name="HealthTitle" Text="Scanning your PC..." FontSize="24" FontWeight="Bold" Foreground="White"/>
           <TextBlock x:Name="HealthSub" Foreground="#F0F6FC" Opacity="0.92" TextWrapping="Wrap" Margin="0,4,0,0"
                      Text="The first scan checks every running program and can take up to a minute."/>
+          <Button x:Name="BtnWhatToDo" Style="{StaticResource BannerButton}" Content="What should I do?  →" FontWeight="Bold"
+                  HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="Collapsed" ToolTip="Step-by-step guide for a red alert"/>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
           <Button x:Name="BtnAdmin" Style="{StaticResource BannerButton}" Content="Restart as Administrator"
@@ -371,6 +373,8 @@
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="Details" FontSize="15" FontWeight="Bold" Margin="0,0,0,8"/>
           <WrapPanel DockPanel.Dock="Bottom" Margin="-6,10,0,0">
+            <Button x:Name="BtnGuide" Content="What to do" Margin="6,6,0,0" FontWeight="Bold" Background="#5A1D1D" BorderBrush="#F85149"
+                    ToolTip="Step-by-step guide for this red finding"/>
             <Button x:Name="BtnOpen" Content="Open file location" Margin="6,6,0,0"/>
             <Button x:Name="BtnVT" Content="Check on VirusTotal" Margin="6,6,0,0"
                     ToolTip="Opens virustotal.com with the file's SHA-256 hash (only the hash is sent, not the file)."/>
