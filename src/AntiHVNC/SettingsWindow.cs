@@ -23,6 +23,9 @@ namespace AntiHvnc
         /// <summary>True when a program was removed from the trusted list (takes effect even on Cancel).</summary>
         public bool TrustChanged { get; private set; }
 
+        /// <summary>Completes when the trusted list has been checked and shown (it hashes files in the background).</summary>
+        public System.Threading.Tasks.Task TrustListReady { get; private set; }
+
         private static readonly Brush Bg = new SolidColorBrush(Color.FromRgb(0x0D, 0x11, 0x17));
         private static readonly Brush Fg = new SolidColorBrush(Color.FromRgb(0xE6, 0xED, 0xF3));
         private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x8B, 0x94, 0x9E));
@@ -102,7 +105,7 @@ namespace AntiHvnc
             _remove = new Button { Content = "Remove from trusted", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = false };
             _remove.Click += (s, e) => RemoveSelected();
             panel.Children.Add(_remove);
-            FillTrusted();
+            TrustListReady = LoadTrustedAsync();
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
             var save = new Button { Content = "Save", MinWidth = 90, Padding = new Thickness(10, 4, 10, 4), IsDefault = true };
@@ -114,10 +117,41 @@ namespace AntiHvnc
             Content = panel;
         }
 
-        private void FillTrusted()
+        /// <summary>Hashes the trusted files off the UI thread (they may be big or on a slow drive), then shows them.</summary>
+        private System.Threading.Tasks.Task LoadTrustedAsync()
+        {
+            ShowPlaceholder("Checking the trusted files...");
+            return System.Threading.Tasks.Task.Run(() =>
+                {
+                    var list = _engine.ListUserTrust(out string error);
+                    return Tuple.Create(list, error);
+                })
+                .ContinueWith(t => FillTrusted(t.Result.Item1, t.Result.Item2),
+                    System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        private void ShowPlaceholder(string text)
         {
             _trusted.Items.Clear();
-            foreach (var t in _engine.ListUserTrust())
+            _trusted.Items.Add(new ListBoxItem { Content = new TextBlock { Text = text, Foreground = Dim }, IsEnabled = false });
+            _remove.IsEnabled = false;
+        }
+
+        private void FillTrusted(System.Collections.Generic.List<Engine.TrustedProgram> list, string error)
+        {
+            _trusted.Items.Clear();
+            if (error != null)
+            {
+                _trusted.Items.Add(new ListBoxItem
+                {
+                    Content = new TextBlock { Text = "trusted.json could not be read (" + error + "). Nothing in it is trusted until it is fixed or deleted.",
+                                              Foreground = Warn, TextWrapping = TextWrapping.Wrap, Width = 520 },
+                    IsEnabled = false
+                });
+                _remove.IsEnabled = false;
+                return;
+            }
+            foreach (var t in list)
             {
                 var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 3, 2, 3), Width = 520 };
                 text.Inlines.Add(new System.Windows.Documents.Run(t.Path));
@@ -125,8 +159,7 @@ namespace AntiHvnc
                 text.Inlines.Add(new System.Windows.Documents.Run(t.Status) { Foreground = t.Matches ? Dim : Warn, FontSize = 12 });
                 _trusted.Items.Add(new ListBoxItem { Content = text, Tag = t.Path });
             }
-            if (_trusted.Items.Count == 0)
-                _trusted.Items.Add(new ListBoxItem { Content = new TextBlock { Text = "No trusted programs.", Foreground = Dim }, IsEnabled = false });
+            if (_trusted.Items.Count == 0) ShowPlaceholder("No trusted programs.");
             _remove.IsEnabled = false;
         }
 
@@ -139,7 +172,9 @@ namespace AntiHvnc
             {
                 _engine.RemoveUserTrust(path);
                 TrustChanged = true;
-                FillTrusted();
+                _trusted.Items.Remove(item);   // no need to re-check the other files
+                if (_trusted.Items.Count == 0) ShowPlaceholder("No trusted programs.");
+                _remove.IsEnabled = false;
             }
             catch (Exception ex) { MessageBox.Show(this, "Could not update the trusted list:\n" + ex.Message, Title); }
         }
@@ -170,8 +205,11 @@ namespace AntiHvnc
                 }
                 try
                 {
-                    if (want && !_startWas) StartupTask.Register(_exePath);   // new, or re-point a task made for another copy
-                    else if (_startWas || StartupTask.RegisteredCommand() != null) StartupTask.Unregister();
+                    switch (StartupTask.Decide(want, _startWas, _startWas || StartupTask.RegisteredCommand() != null))
+                    {
+                        case StartupTask.Change.Register: StartupTask.Register(_exePath); break;
+                        case StartupTask.Change.Unregister: StartupTask.Unregister(); break;
+                    }
                 }
                 catch (Exception ex)
                 {

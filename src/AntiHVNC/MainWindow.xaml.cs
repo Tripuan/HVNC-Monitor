@@ -148,9 +148,10 @@ namespace AntiHvnc
                         // self-test of the Settings dialog: show it without blocking, capture it, close everything
                         var dlg = new SettingsWindow(_settings, _engine, Process.GetCurrentProcess().MainModule.FileName, _opt.IntervalSet ? _opt.Interval : (int?)null)
                             { Owner = this, ShowActivated = false };
-                        dlg.ContentRendered += (s2, e2) =>
-                            Dispatcher.BeginInvoke(new Action(() => { SaveScreenshot(dlg, _opt.Screenshot); dlg.Close(); ExitApp(); }), DispatcherPriority.ApplicationIdle);
                         dlg.Show();
+                        // capture once the trusted list has been checked and drawn
+                        dlg.TrustListReady.ContinueWith(_ =>
+                            Dispatcher.BeginInvoke(new Action(() => { SaveScreenshot(dlg, _opt.Screenshot); dlg.Close(); ExitApp(); }), DispatcherPriority.ApplicationIdle));
                     }
                     else { SaveScreenshot(this, _opt.Screenshot); ExitApp(); }
                 };

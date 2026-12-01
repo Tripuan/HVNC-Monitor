@@ -230,12 +230,15 @@ namespace AntiHvnc
         {
             long stamp = File.Exists(TrustFile) ? File.GetLastWriteTimeUtc(TrustFile).Ticks : 0;
             if (stamp == _trustStamp) return;
-            _trustStamp = stamp;
-            _trust = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var trust = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (stamp != 0)
             {
-                try { foreach (var kv in TrustJson.Read(TrustFile)) _trust[kv.Key] = kv.Value; } catch { }
+                // unreadable right now (e.g. being written): keep the old list and try again on the next scan
+                try { foreach (var kv in TrustJson.Read(TrustFile)) trust[kv.Key] = kv.Value; }
+                catch { return; }
             }
+            _trust = trust;
+            _trustStamp = stamp;   // only after a successful read
             _static = new Dictionary<string, ProcStatic>();   // re-evaluate every process with the new list
         }
 
@@ -262,12 +265,26 @@ namespace AntiHvnc
         }
 
         /// <summary>Reads trusted.json and checks every entry against the file on disk (fresh hash, not cached).</summary>
-        public List<TrustedProgram> ListUserTrust()
+        public List<TrustedProgram> ListUserTrust() => ListUserTrust(out _);
+
+        /// <summary>As above; <paramref name="error"/> says why trusted.json could not be read (null when fine or absent).</summary>
+        public List<TrustedProgram> ListUserTrust(out string error)
         {
+            error = null;
             var list = new List<TrustedProgram>();
             if (!File.Exists(TrustFile)) return list;
             List<KeyValuePair<string, string>> entries;
-            try { entries = TrustJson.Read(TrustFile); } catch { return list; }
+            try { entries = TrustJson.Read(TrustFile); }
+            catch (Exception ex) { error = ex.Message; return list; }
+            if (entries.Count == 0)
+            {
+                // the reader skips what it cannot parse: a file with content but no entries is damaged, not empty
+                string text;
+                try { text = File.ReadAllText(TrustFile).Trim(); } catch (Exception ex) { error = ex.Message; return list; }
+                if (text.Length > 0 && System.Text.RegularExpressions.Regex.Replace(text, @"\s", "") != "{}")
+                    error = "it is not in the expected format";
+                return list;
+            }
             foreach (var kv in entries)
             {
                 var t = new TrustedProgram { Path = kv.Key, Sha256 = kv.Value };
@@ -1005,7 +1022,11 @@ namespace AntiHvnc
                 sb.Append(i < map.Count - 1 ? ",\r\n" : "\r\n");
             }
             sb.Append("}\r\n");
-            File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
+            // write a temp file and swap it in, so the scanner never reads a half-written list
+            string tmp = file + ".tmp";
+            File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
+            if (File.Exists(file)) File.Replace(tmp, file, null);
+            else File.Move(tmp, file);
         }
 
         private static string Escape(string s)

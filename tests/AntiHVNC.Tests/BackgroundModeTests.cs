@@ -274,8 +274,73 @@ namespace AntiHvnc.Tests
         public void EmptyOrMissingTrustFileGivesAnEmptyList()
         {
             var dir = TestDirs.New();
-            try { Assert.Empty(new Engine(dir).ListUserTrust()); }
+            try
+            {
+                Assert.Empty(new Engine(dir).ListUserTrust(out string err));
+                Assert.Null(err);
+            }
             finally { TestDirs.Delete(dir); }
+        }
+
+        [Theory]
+        [InlineData("{ broken", true)]
+        [InlineData("garbage", true)]
+        [InlineData("{}", false)]
+        [InlineData("{\r\n}\r\n", false)]
+        [InlineData("", false)]
+        public void DamagedTrustFileIsReportedNotShownAsEmpty(string content, bool damaged)
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                var engine = new Engine(dir);
+                File.WriteAllText(engine.TrustFile, content);
+                Assert.Empty(engine.ListUserTrust(out string err));
+                Assert.Equal(damaged, err != null);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void TrustFileIsWrittenAtomicallyAndLeavesNoTempFile()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                var f = Path.Combine(dir, "a.exe");
+                File.WriteAllText(f, "a");
+                var engine = new Engine(dir);
+                engine.AddUserTrust(f);
+                engine.AddUserTrust(f);   // second write replaces the existing file
+                Assert.Single(engine.ListUserTrust());
+                Assert.False(File.Exists(engine.TrustFile + ".tmp"));
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void OldSettingsFileWithoutIntervalGetsTheDefault()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                File.WriteAllText(Path.Combine(dir, AppSettings.FileName), "{\"notifyRed\":true,\"notifyOrange\":false,\"keepRunningInTray\":true}");
+                Assert.Equal(AppSettings.DefaultInterval, AppSettings.Load(dir).IntervalClamped);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        // Settings -> Save with the Start with Windows box: (ticked, task points here, any task) -> what to do
+        [Theory]
+        [InlineData(true, true, true, "None")]          // already on for this copy: leave it (regression found in review)
+        [InlineData(true, false, false, "Register")]    // turn on
+        [InlineData(true, false, true, "Register")]     // task made for another copy: re-point it here
+        [InlineData(false, true, true, "Unregister")]   // turn off
+        [InlineData(false, false, true, "Unregister")]  // box off, task for another copy: remove it
+        [InlineData(false, false, false, "None")]       // nothing to do
+        public void StartWithWindowsSaveDoesTheRightThing(bool want, bool pointsHere, bool anyTask, string expected)
+        {
+            Assert.Equal(expected, StartupTask.Decide(want, pointsHere, anyTask).ToString());
         }
     }
 

@@ -80,6 +80,18 @@ namespace AntiHvnc
             catch (Exception) { return null; }
         }
 
+        public enum Change { None, Register, Unregister }
+
+        /// <summary>
+        /// What Settings → Save must do. <paramref name="want"/> = box ticked; <paramref name="pointsHere"/> = a task exists
+        /// and starts this exe; <paramref name="anyTask"/> = a task exists at all (maybe for another copy).
+        /// </summary>
+        public static Change Decide(bool want, bool pointsHere, bool anyTask)
+        {
+            if (want) return pointsHere ? Change.None : Change.Register;   // new, or re-point a task made for another copy
+            return anyTask ? Change.Unregister : Change.None;
+        }
+
         /// <summary>Program path of the existing task, or null when there is none.</summary>
         public static string RegisteredCommand(string taskName = TaskName)
         {
