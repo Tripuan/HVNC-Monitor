@@ -11,12 +11,15 @@ namespace AntiHvnc
 {
     public sealed class Options
     {
-        public int Interval = 3;
+        public int Interval = AppSettings.DefaultInterval;
+        /// <summary>True when --interval was given: it then overrides the interval in Settings.</summary>
+        public bool IntervalSet;
         public bool NoElevate;
         public string Screenshot;
         public int ScreenshotSeconds = 10;
         public int ScreenshotTab;
         public int ScreenshotTile;   // 1-6: click that tile before the screenshot (self-test)
+        public bool ScreenshotSettings;   // self-test: capture the Settings window instead of the main window
         public string ReportFile;
         public bool UpdateIntel;
         /// <summary>Start hidden in the tray (used by the Start with Windows task).</summary>
@@ -32,7 +35,9 @@ namespace AntiHvnc
                 string Next() => i + 1 < args.Length ? args[++i] : null;
                 switch (a)
                 {
-                    case "--interval": if (int.TryParse(Next(), out int n)) o.Interval = Math.Max(1, Math.Min(60, n)); break;
+                    case "--interval":
+                        if (int.TryParse(Next(), out int n)) { o.Interval = Math.Max(1, Math.Min(60, n)); o.IntervalSet = true; }
+                        break;
                     case "--no-elevate": o.NoElevate = true; break;
                     case "--screenshot": o.Screenshot = Next(); break;
                     case "--screenshot-seconds": if (int.TryParse(Next(), out int s)) o.ScreenshotSeconds = s; break;
@@ -41,6 +46,7 @@ namespace AntiHvnc
                     case "--report": o.ReportFile = Next(); break;
                     case "--update-intel": o.UpdateIntel = true; break;
                     case "--background": o.Background = true; break;
+                    case "--screenshot-settings": o.ScreenshotSettings = true; break;
                     case "--intel-url":
                         var u = Next();
                         if (u != null && u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) o.IntelUrl = u;
@@ -50,9 +56,11 @@ namespace AntiHvnc
             return o;
         }
 
+        /// <summary>Arguments for the elevated restart: keeps an explicit --interval, otherwise Settings decides.</summary>
         public string ToArgs()
         {
-            var sb = new StringBuilder("--no-elevate --interval " + Interval);
+            var sb = new StringBuilder("--no-elevate");
+            if (IntervalSet) sb.Append(" --interval ").Append(Interval);
             return sb.ToString();
         }
     }

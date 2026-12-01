@@ -200,6 +200,150 @@ namespace AntiHvnc.Tests
         }
     }
 
+    public class SettingsPageTests
+    {
+        [Fact]
+        public void IntervalDefaultsToThreeAndRoundTrips()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                Assert.Equal(3, AppSettings.Load(dir).IntervalClamped);
+                new AppSettings { ScanIntervalSeconds = 10 }.Save(dir);
+                Assert.Equal(10, AppSettings.Load(dir).IntervalClamped);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Theory]
+        [InlineData(0, 1)]
+        [InlineData(-5, 1)]
+        [InlineData(999, 60)]
+        [InlineData(15, 15)]
+        public void HandEditedIntervalIsClamped(int stored, int effective)
+        {
+            Assert.Equal(effective, new AppSettings { ScanIntervalSeconds = stored }.IntervalClamped);
+        }
+
+        [Fact]
+        public void IntervalOptionOverridesSettingsAndSurvivesTheElevatedRestart()
+        {
+            var given = Options.Parse(new[] { "--interval", "7" });
+            Assert.True(given.IntervalSet);
+            Assert.Equal("--no-elevate --interval 7", given.ToArgs());
+
+            var notGiven = Options.Parse(new string[0]);
+            Assert.False(notGiven.IntervalSet);
+            Assert.Equal("--no-elevate", notGiven.ToArgs());   // the restarted copy then uses Settings
+
+            Assert.False(Options.Parse(new[] { "--interval", "abc" }).IntervalSet);
+        }
+
+        [Fact]
+        public void TrustedListShowsWhetherEachFileStillMatches()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                string same = Path.Combine(dir, "same.exe"), changed = Path.Combine(dir, "changed.exe"), gone = Path.Combine(dir, "gone.exe");
+                File.WriteAllText(same, "same");
+                File.WriteAllText(changed, "before");
+                File.WriteAllText(gone, "x");
+                var engine = new Engine(dir);
+                engine.AddUserTrust(same);
+                engine.AddUserTrust(changed);
+                engine.AddUserTrust(gone);
+                File.WriteAllText(changed, "after");
+                File.Delete(gone);
+
+                var list = engine.ListUserTrust().ToDictionary(t => Path.GetFileName(t.Path));
+                Assert.True(list["same.exe"].Matches);
+                Assert.Contains("unchanged", list["same.exe"].Status);
+                Assert.False(list["changed.exe"].Matches);
+                Assert.Contains("CHANGED", list["changed.exe"].Status);
+                Assert.False(list["gone.exe"].Matches);
+                Assert.Contains("not found", list["gone.exe"].Status);
+
+                engine.RemoveUserTrust(changed);
+                Assert.Equal(2, engine.ListUserTrust().Count);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void EmptyOrMissingTrustFileGivesAnEmptyList()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                Assert.Empty(new Engine(dir).ListUserTrust(out string err));
+                Assert.Null(err);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Theory]
+        [InlineData("{ broken", true)]
+        [InlineData("garbage", true)]
+        [InlineData("{}", false)]
+        [InlineData("{\r\n}\r\n", false)]
+        [InlineData("", false)]
+        public void DamagedTrustFileIsReportedNotShownAsEmpty(string content, bool damaged)
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                var engine = new Engine(dir);
+                File.WriteAllText(engine.TrustFile, content);
+                Assert.Empty(engine.ListUserTrust(out string err));
+                Assert.Equal(damaged, err != null);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void TrustFileIsWrittenAtomicallyAndLeavesNoTempFile()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                var f = Path.Combine(dir, "a.exe");
+                File.WriteAllText(f, "a");
+                var engine = new Engine(dir);
+                engine.AddUserTrust(f);
+                engine.AddUserTrust(f);   // second write replaces the existing file
+                Assert.Single(engine.ListUserTrust());
+                Assert.False(File.Exists(engine.TrustFile + ".tmp"));
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void OldSettingsFileWithoutIntervalGetsTheDefault()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                File.WriteAllText(Path.Combine(dir, AppSettings.FileName), "{\"notifyRed\":true,\"notifyOrange\":false,\"keepRunningInTray\":true}");
+                Assert.Equal(AppSettings.DefaultInterval, AppSettings.Load(dir).IntervalClamped);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        // Settings -> Save with the Start with Windows box: (ticked, task points here, any task) -> what to do
+        [Theory]
+        [InlineData(true, true, true, "None")]          // already on for this copy: leave it (regression found in review)
+        [InlineData(true, false, false, "Register")]    // turn on
+        [InlineData(true, false, true, "Register")]     // task made for another copy: re-point it here
+        [InlineData(false, true, true, "Unregister")]   // turn off
+        [InlineData(false, false, true, "Unregister")]  // box off, task for another copy: remove it
+        [InlineData(false, false, false, "None")]       // nothing to do
+        public void StartWithWindowsSaveDoesTheRightThing(bool want, bool pointsHere, bool anyTask, string expected)
+        {
+            Assert.Equal(expected, StartupTask.Decide(want, pointsHere, anyTask).ToString());
+        }
+    }
+
     public class BackgroundOptionTests
     {
         [Fact]

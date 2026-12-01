@@ -6,26 +6,38 @@ using System.Windows.Media;
 
 namespace AntiHvnc
 {
-    /// <summary>Small settings dialog: start with Windows, notifications, keep running in the tray.</summary>
+    /// <summary>Settings dialog: background protection, scanning, notifications and the trusted-programs list.</summary>
     internal sealed class SettingsWindow : Window
     {
         private readonly AppSettings _settings;
+        private readonly Engine _engine;
         private readonly string _baseDir, _exePath;
         private readonly bool _isAdmin;
         private readonly CheckBox _start, _red, _orange, _tray;
         private readonly TextBlock _startNote;
         private readonly bool _startWas;
+        private readonly ComboBox _interval;
+        private readonly ListBox _trusted;
+        private readonly Button _remove;
+
+        /// <summary>True when a program was removed from the trusted list (takes effect even on Cancel).</summary>
+        public bool TrustChanged { get; private set; }
+
+        /// <summary>Completes when the trusted list has been checked and shown (it hashes files in the background).</summary>
+        public System.Threading.Tasks.Task TrustListReady { get; private set; }
 
         private static readonly Brush Bg = new SolidColorBrush(Color.FromRgb(0x0D, 0x11, 0x17));
         private static readonly Brush Fg = new SolidColorBrush(Color.FromRgb(0xE6, 0xED, 0xF3));
         private static readonly Brush Dim = new SolidColorBrush(Color.FromRgb(0x8B, 0x94, 0x9E));
         private static readonly Brush Warn = new SolidColorBrush(Color.FromRgb(0xE3, 0xA3, 0x3B));
 
-        public SettingsWindow(AppSettings settings, string baseDir, string exePath, bool isAdmin)
+        /// <param name="cliInterval">The --interval value when given on the command line (it overrides the setting).</param>
+        public SettingsWindow(AppSettings settings, Engine engine, string exePath, int? cliInterval)
         {
-            _settings = settings; _baseDir = baseDir; _exePath = exePath; _isAdmin = isAdmin;
+            _settings = settings; _engine = engine; _baseDir = engine.BaseDir; _exePath = exePath; _isAdmin = engine.IsAdmin;
+            bool isAdmin = _isAdmin;
             Title = "HVNC Monitor - Settings";
-            Width = 520; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+            Width = 600; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = Bg; Foreground = Fg; FontSize = 13;
 
@@ -55,11 +67,45 @@ namespace AntiHvnc
             panel.Children.Add(_tray);
             panel.Children.Add(Note("Use Exit in the tray menu to stop monitoring."));
 
+            panel.Children.Add(Heading("Scanning"));
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+            row.Children.Add(new TextBlock { Text = "Scan every", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+            _interval = new ComboBox { Width = 90 };
+            int current = cliInterval ?? settings.IntervalClamped;
+            foreach (int s in AppSettings.IntervalChoices) _interval.Items.Add(new ComboBoxItem { Content = s + " s", Tag = s });
+            if (Array.IndexOf(AppSettings.IntervalChoices, current) < 0)
+                _interval.Items.Add(new ComboBoxItem { Content = current + " s", Tag = current });
+            foreach (ComboBoxItem it in _interval.Items) if ((int)it.Tag == current) _interval.SelectedItem = it;
+            row.Children.Add(_interval);
+            panel.Children.Add(row);
+            if (cliInterval != null)
+            {
+                _interval.IsEnabled = false;
+                panel.Children.Add(Note("Set by the --interval option this monitor was started with.", Warn));
+            }
+            else panel.Children.Add(Note("Shorter catches short-lived activity sooner but uses a little more CPU. 3 s is the default."));
+
             panel.Children.Add(Heading("Notifications"));
             _red = Check("Notify me about new SUSPICIOUS (red) findings", settings.NotifyRed);
             _orange = Check("Also notify me about new UNKNOWN (orange) programs", settings.NotifyOrange);
             panel.Children.Add(_red);
             panel.Children.Add(_orange);
+
+            panel.Children.Add(Heading("Trusted programs"));
+            panel.Children.Add(Note("Unsigned programs you marked as trusted (\"Trust this program\"). They show green only while the file is unchanged. " +
+                                    "Removing one makes it show its normal colour again. Red findings are always shown, trusted or not.", null, 0));
+            _trusted = new ListBox
+            {
+                Height = 150, Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1B, 0x22)), Foreground = Fg,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x36, 0x3D)), Margin = new Thickness(0, 4, 0, 6)
+            };
+            ScrollViewer.SetHorizontalScrollBarVisibility(_trusted, ScrollBarVisibility.Disabled);
+            _trusted.SelectionChanged += (s, e) => _remove.IsEnabled = _trusted.SelectedItem != null;
+            panel.Children.Add(_trusted);
+            _remove = new Button { Content = "Remove from trusted", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = false };
+            _remove.Click += (s, e) => RemoveSelected();
+            panel.Children.Add(_remove);
+            TrustListReady = LoadTrustedAsync();
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
             var save = new Button { Content = "Save", MinWidth = 90, Padding = new Thickness(10, 4, 10, 4), IsDefault = true };
@@ -71,11 +117,74 @@ namespace AntiHvnc
             Content = panel;
         }
 
+        /// <summary>Hashes the trusted files off the UI thread (they may be big or on a slow drive), then shows them.</summary>
+        private System.Threading.Tasks.Task LoadTrustedAsync()
+        {
+            ShowPlaceholder("Checking the trusted files...");
+            return System.Threading.Tasks.Task.Run(() =>
+                {
+                    var list = _engine.ListUserTrust(out string error);
+                    return Tuple.Create(list, error);
+                })
+                .ContinueWith(t => FillTrusted(t.Result.Item1, t.Result.Item2),
+                    System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        private void ShowPlaceholder(string text)
+        {
+            _trusted.Items.Clear();
+            _trusted.Items.Add(new ListBoxItem { Content = new TextBlock { Text = text, Foreground = Dim }, IsEnabled = false });
+            _remove.IsEnabled = false;
+        }
+
+        private void FillTrusted(System.Collections.Generic.List<Engine.TrustedProgram> list, string error)
+        {
+            _trusted.Items.Clear();
+            if (error != null)
+            {
+                _trusted.Items.Add(new ListBoxItem
+                {
+                    Content = new TextBlock { Text = "trusted.json could not be read (" + error + "). Nothing in it is trusted until it is fixed or deleted.",
+                                              Foreground = Warn, TextWrapping = TextWrapping.Wrap, Width = 520 },
+                    IsEnabled = false
+                });
+                _remove.IsEnabled = false;
+                return;
+            }
+            foreach (var t in list)
+            {
+                var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 3, 2, 3), Width = 520 };
+                text.Inlines.Add(new System.Windows.Documents.Run(t.Path));
+                text.Inlines.Add(new System.Windows.Documents.LineBreak());
+                text.Inlines.Add(new System.Windows.Documents.Run(t.Status) { Foreground = t.Matches ? Dim : Warn, FontSize = 12 });
+                _trusted.Items.Add(new ListBoxItem { Content = text, Tag = t.Path });
+            }
+            if (_trusted.Items.Count == 0) ShowPlaceholder("No trusted programs.");
+            _remove.IsEnabled = false;
+        }
+
+        private void RemoveSelected()
+        {
+            if (!(_trusted.SelectedItem is ListBoxItem item) || !(item.Tag is string path)) return;
+            if (MessageBox.Show(this, "Remove this program from the trusted list?\n\n" + path, Title,
+                    MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
+            {
+                _engine.RemoveUserTrust(path);
+                TrustChanged = true;
+                _trusted.Items.Remove(item);   // no need to re-check the other files
+                if (_trusted.Items.Count == 0) ShowPlaceholder("No trusted programs.");
+                _remove.IsEnabled = false;
+            }
+            catch (Exception ex) { MessageBox.Show(this, "Could not update the trusted list:\n" + ex.Message, Title); }
+        }
+
         private void Save()
         {
             _settings.KeepRunningInTray = _tray.IsChecked == true;
             _settings.NotifyRed = _red.IsChecked == true;
             _settings.NotifyOrange = _orange.IsChecked == true;
+            if (_interval.IsEnabled && _interval.SelectedItem is ComboBoxItem sel) _settings.ScanIntervalSeconds = (int)sel.Tag;
             try { _settings.Save(_baseDir); }
             catch (Exception ex) { MessageBox.Show(this, "Could not save the settings:\n" + ex.Message, Title); return; }
 
@@ -96,8 +205,11 @@ namespace AntiHvnc
                 }
                 try
                 {
-                    if (want) StartupTask.Register(_exePath);          // also re-points a task made for another copy
-                    else if (_startWas || StartupTask.RegisteredCommand() != null) StartupTask.Unregister();
+                    switch (StartupTask.Decide(want, _startWas, _startWas || StartupTask.RegisteredCommand() != null))
+                    {
+                        case StartupTask.Change.Register: StartupTask.Register(_exePath); break;
+                        case StartupTask.Change.Unregister: StartupTask.Unregister(); break;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -119,7 +231,7 @@ namespace AntiHvnc
         private CheckBox Check(string t, bool value) =>
             new CheckBox { Content = t, IsChecked = value, Foreground = Fg, Margin = new Thickness(0, 4, 0, 2) };
 
-        private static TextBlock Note(string t, Brush color = null) =>
-            new TextBlock { Text = t, Foreground = color ?? Dim, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(22, 0, 0, 8) };
+        private static TextBlock Note(string t, Brush color = null, double indent = 22) =>
+            new TextBlock { Text = t, Foreground = color ?? Dim, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(indent, 0, 0, 8) };
     }
 }

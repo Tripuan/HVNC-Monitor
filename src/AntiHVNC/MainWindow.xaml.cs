@@ -55,6 +55,8 @@ namespace AntiHvnc
         private readonly AppSettings _settings;
         private TrayIcon _tray;
         private bool _exiting, _trayHintShown;
+        // seconds between scans: --interval if given, otherwise Settings (read by the scanner thread)
+        private volatile int _intervalSeconds = AppSettings.DefaultInterval;
 
         private static readonly Dictionary<string, string> LevelHex = new Dictionary<string, string>
             { { "Red", "#F85149" }, { "Orange", "#E3A33B" }, { "Green", "#3FB950" }, { "Gray", "#8B949E" } };
@@ -112,6 +114,7 @@ namespace AntiHvnc
 
             SetSelected(null);
             _settings = AppSettings.Load(_engine.BaseDir);
+            _intervalSeconds = _opt.IntervalSet ? _opt.Interval : _settings.IntervalClamped;
             if (string.IsNullOrEmpty(_opt.Screenshot)) CreateTray();
 
             // the scanner runs whether or not the window is shown (Start with Windows starts hidden in the tray)
@@ -137,7 +140,21 @@ namespace AntiHvnc
                     click.Tick += (s, e) => { click.Stop(); ToggleTile(tile); };
                     click.Start();
                 }
-                shot.Tick += (s, e) => { shot.Stop(); SaveScreenshot(_opt.Screenshot); ExitApp(); };
+                shot.Tick += (s, e) =>
+                {
+                    shot.Stop();
+                    if (_opt.ScreenshotSettings)
+                    {
+                        // self-test of the Settings dialog: show it without blocking, capture it, close everything
+                        var dlg = new SettingsWindow(_settings, _engine, Process.GetCurrentProcess().MainModule.FileName, _opt.IntervalSet ? _opt.Interval : (int?)null)
+                            { Owner = this, ShowActivated = false };
+                        dlg.Show();
+                        // capture once the trusted list has been checked and drawn
+                        dlg.TrustListReady.ContinueWith(_ =>
+                            Dispatcher.BeginInvoke(new Action(() => { SaveScreenshot(dlg, _opt.Screenshot); dlg.Close(); ExitApp(); }), DispatcherPriority.ApplicationIdle));
+                    }
+                    else { SaveScreenshot(this, _opt.Screenshot); ExitApp(); }
+                };
                 shot.Start();
             }
         }
@@ -208,9 +225,12 @@ namespace AntiHvnc
         private void OpenSettings()
         {
             string exe = Process.GetCurrentProcess().MainModule.FileName;
-            var dlg = new SettingsWindow(_settings, _engine.BaseDir, exe, _engine.IsAdmin);
+            var dlg = new SettingsWindow(_settings, _engine, exe, _opt.IntervalSet ? _opt.Interval : (int?)null);
             if (IsVisible) dlg.Owner = this;
-            if (dlg.ShowDialog() == true) StatusText.Text = "Settings saved.";
+            bool saved = dlg.ShowDialog() == true;
+            if (!_opt.IntervalSet) _intervalSeconds = _settings.IntervalClamped;
+            if (saved) StatusText.Text = "Settings saved.";
+            if (saved || dlg.TrustChanged) RequestScan();   // new interval / trust list take effect now
         }
 
         /// <summary>One Windows notification per scan for findings that newly became red (or orange, if enabled).</summary>
@@ -326,7 +346,7 @@ namespace AntiHvnc
                         Dispatcher.BeginInvoke(new Action(() => StatusText.Text = "Scan error: " + ex.Message));
                     }
                 }
-                _wake.WaitOne(TimeSpan.FromSeconds(_opt.Interval));
+                _wake.WaitOne(TimeSpan.FromSeconds(_intervalSeconds));
             }
         }
 
@@ -410,7 +430,7 @@ namespace AntiHvnc
 
             if (!_intelBusy)
                 StatusText.Text = string.Format("Last scan {0:HH:mm:ss} ({1:n1} s)   |   refresh every {2} s   |   Administrator: {3}   |   {4} programs, {5} watched connections   |   {6}",
-                    s.Time, s.ScanMs / 1000, _opt.Interval, s.IsAdmin ? "yes" : "no", s.Processes.Count, s.Connections.Count, s.IntelStatus);
+                    s.Time, s.ScanMs / 1000, _intervalSeconds, s.IsAdmin ? "yes" : "no", s.Processes.Count, s.Connections.Count, s.IntelStatus);
             BtnIntel.ToolTip = s.IntelStatus + "\nDownloads the daily list of known attacker servers (abuse.ch ThreatFox + Feodo Tracker)." +
                                "\nNothing about this PC is sent; the comparison happens locally.";
 
@@ -518,16 +538,16 @@ namespace AntiHvnc
         private void Message(string text) => MessageBox.Show(this, text, "Anti-HVNC Monitor");
 
         // ------------------------------------------------------------------ self-test screenshot
-        private void SaveScreenshot(string file)
+        private static void SaveScreenshot(Window win, string file)
         {
             try
             {
-                var content = (FrameworkElement)Content;
+                var content = (FrameworkElement)win.Content;
                 int w = (int)content.ActualWidth + 32, h = (int)content.ActualHeight + 32;
                 var dv = new DrawingVisual();
                 using (var dc = dv.RenderOpen())
                 {
-                    dc.DrawRectangle(Background, null, new Rect(0, 0, w, h));
+                    dc.DrawRectangle(win.Background, null, new Rect(0, 0, w, h));
                     dc.DrawRectangle(new VisualBrush(content), null, new Rect(16, 16, content.ActualWidth, content.ActualHeight));
                 }
                 var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
