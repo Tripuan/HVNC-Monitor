@@ -144,13 +144,15 @@ and is kept as a fallback.
    current colour, and a Windows notification pops up for every new red finding. In **Settings**, turn on
    **Start with Windows** to start it in the tray each time you sign in. This creates a Task Scheduler task named
    "HVNC Monitor"; turning the setting off removes the task. Use **Exit** in the tray menu to stop monitoring.
+5. **Settings** also has the scan interval, the notification switches and your **trusted programs**. The list shows
+   whether each trusted file is still unchanged (a changed file is no longer trusted), and lets you remove entries.
 
 Command-line options:
 
 | Option | What it does |
 |---|---|
 | `--no-elevate` | Don't ask for Administrator |
-| `--interval N` | Seconds between scans (1–60, default 3) |
+| `--interval N` | Seconds between scans (1–60). Overrides the interval in Settings (default 3) |
 | `--report file.csv` | One scan without a window. Writes the CSV and `file.csv.summary.txt`. Exit code 0 = green, 1 = orange, 2 = red |
 | `--update-intel` | Download the latest threat data and exit (or, with `--report`, update first, then scan) |
 | `--background` | Start hidden in the tray (used by Start with Windows) |

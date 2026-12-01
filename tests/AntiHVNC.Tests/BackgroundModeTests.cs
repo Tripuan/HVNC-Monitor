@@ -200,6 +200,85 @@ namespace AntiHvnc.Tests
         }
     }
 
+    public class SettingsPageTests
+    {
+        [Fact]
+        public void IntervalDefaultsToThreeAndRoundTrips()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                Assert.Equal(3, AppSettings.Load(dir).IntervalClamped);
+                new AppSettings { ScanIntervalSeconds = 10 }.Save(dir);
+                Assert.Equal(10, AppSettings.Load(dir).IntervalClamped);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Theory]
+        [InlineData(0, 1)]
+        [InlineData(-5, 1)]
+        [InlineData(999, 60)]
+        [InlineData(15, 15)]
+        public void HandEditedIntervalIsClamped(int stored, int effective)
+        {
+            Assert.Equal(effective, new AppSettings { ScanIntervalSeconds = stored }.IntervalClamped);
+        }
+
+        [Fact]
+        public void IntervalOptionOverridesSettingsAndSurvivesTheElevatedRestart()
+        {
+            var given = Options.Parse(new[] { "--interval", "7" });
+            Assert.True(given.IntervalSet);
+            Assert.Equal("--no-elevate --interval 7", given.ToArgs());
+
+            var notGiven = Options.Parse(new string[0]);
+            Assert.False(notGiven.IntervalSet);
+            Assert.Equal("--no-elevate", notGiven.ToArgs());   // the restarted copy then uses Settings
+
+            Assert.False(Options.Parse(new[] { "--interval", "abc" }).IntervalSet);
+        }
+
+        [Fact]
+        public void TrustedListShowsWhetherEachFileStillMatches()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                string same = Path.Combine(dir, "same.exe"), changed = Path.Combine(dir, "changed.exe"), gone = Path.Combine(dir, "gone.exe");
+                File.WriteAllText(same, "same");
+                File.WriteAllText(changed, "before");
+                File.WriteAllText(gone, "x");
+                var engine = new Engine(dir);
+                engine.AddUserTrust(same);
+                engine.AddUserTrust(changed);
+                engine.AddUserTrust(gone);
+                File.WriteAllText(changed, "after");
+                File.Delete(gone);
+
+                var list = engine.ListUserTrust().ToDictionary(t => Path.GetFileName(t.Path));
+                Assert.True(list["same.exe"].Matches);
+                Assert.Contains("unchanged", list["same.exe"].Status);
+                Assert.False(list["changed.exe"].Matches);
+                Assert.Contains("CHANGED", list["changed.exe"].Status);
+                Assert.False(list["gone.exe"].Matches);
+                Assert.Contains("not found", list["gone.exe"].Status);
+
+                engine.RemoveUserTrust(changed);
+                Assert.Equal(2, engine.ListUserTrust().Count);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void EmptyOrMissingTrustFileGivesAnEmptyList()
+        {
+            var dir = TestDirs.New();
+            try { Assert.Empty(new Engine(dir).ListUserTrust()); }
+            finally { TestDirs.Delete(dir); }
+        }
+    }
+
     public class BackgroundOptionTests
     {
         [Fact]

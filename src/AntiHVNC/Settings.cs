@@ -21,6 +21,14 @@ namespace AntiHvnc
         [DataMember(Name = "notifyOrange")] public bool NotifyOrange;
         /// <summary>Closing the window keeps the monitor running in the tray.</summary>
         [DataMember(Name = "keepRunningInTray")] public bool KeepRunningInTray;
+        /// <summary>Seconds between scans (1-60). The --interval option overrides it.</summary>
+        [DataMember(Name = "scanIntervalSeconds")] public int ScanIntervalSeconds;
+
+        public const int DefaultInterval = 3;
+        public static readonly int[] IntervalChoices = { 1, 2, 3, 5, 10, 15, 30, 60 };
+
+        /// <summary>The interval limited to 1-60 s (a hand-edited file may hold anything).</summary>
+        public int IntervalClamped => Math.Max(1, Math.Min(60, ScanIntervalSeconds));
 
         public AppSettings() { SetDefaults(); }
 
@@ -32,6 +40,7 @@ namespace AntiHvnc
             NotifyRed = true;
             NotifyOrange = false;
             KeepRunningInTray = true;
+            ScanIntervalSeconds = DefaultInterval;
         }
 
         public static AppSettings Load(string dir)

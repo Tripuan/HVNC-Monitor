@@ -253,6 +253,38 @@ namespace AntiHvnc
             return _selfHash.Length > 0 && string.Equals(FileHash(p.Path), _selfHash, StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>One entry of the user's trusted-programs list, with whether the file still matches.</summary>
+        public sealed class TrustedProgram
+        {
+            public string Path, Sha256, Status;
+            /// <summary>True when the file exists and has the same SHA256 as when it was trusted.</summary>
+            public bool Matches;
+        }
+
+        /// <summary>Reads trusted.json and checks every entry against the file on disk (fresh hash, not cached).</summary>
+        public List<TrustedProgram> ListUserTrust()
+        {
+            var list = new List<TrustedProgram>();
+            if (!File.Exists(TrustFile)) return list;
+            List<KeyValuePair<string, string>> entries;
+            try { entries = TrustJson.Read(TrustFile); } catch { return list; }
+            foreach (var kv in entries)
+            {
+                var t = new TrustedProgram { Path = kv.Key, Sha256 = kv.Value };
+                if (!File.Exists(kv.Key)) t.Status = "File not found - nothing is trusted at this path now";
+                else
+                {
+                    string h;
+                    try { h = ComputeHash(kv.Key); } catch { h = null; }
+                    if (h == null) t.Status = "File cannot be read";
+                    else if (string.Equals(h, kv.Value, StringComparison.OrdinalIgnoreCase)) { t.Matches = true; t.Status = "Trusted (file unchanged)"; }
+                    else t.Status = "File CHANGED since you trusted it - it is not trusted any more";
+                }
+                list.Add(t);
+            }
+            return list;
+        }
+
         private bool IsUserTrusted(string path) =>
             _trust.TryGetValue(path, out var want) && !string.IsNullOrEmpty(want) &&
             string.Equals(FileHash(path), want, StringComparison.OrdinalIgnoreCase);
