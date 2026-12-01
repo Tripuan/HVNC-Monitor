@@ -46,6 +46,18 @@ namespace AntiHvnc
             AutoUpdateThreatData = false;
         }
 
+        public AppSettings Clone() => (AppSettings)MemberwiseClone();
+
+        /// <summary>Takes over every value from <paramref name="other"/> (used after a successful save).</summary>
+        public void CopyFrom(AppSettings other)
+        {
+            NotifyRed = other.NotifyRed;
+            NotifyOrange = other.NotifyOrange;
+            KeepRunningInTray = other.KeepRunningInTray;
+            AutoUpdateThreatData = other.AutoUpdateThreatData;
+            ScanIntervalSeconds = other.ScanIntervalSeconds;
+        }
+
         public static AppSettings Load(string dir)
         {
             try

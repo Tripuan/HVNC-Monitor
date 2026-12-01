@@ -187,13 +187,17 @@ namespace AntiHvnc
 
         private void Save()
         {
-            _settings.KeepRunningInTray = _tray.IsChecked == true;
-            _settings.NotifyRed = _red.IsChecked == true;
-            _settings.NotifyOrange = _orange.IsChecked == true;
-            _settings.AutoUpdateThreatData = _autoIntel.IsChecked == true;
-            if (_interval.IsEnabled && _interval.SelectedItem is ComboBoxItem sel) _settings.ScanIntervalSeconds = (int)sel.Tag;
-            try { _settings.Save(_baseDir); }
+            // work on a copy: the running monitor only takes the new values once they are safely stored
+            // (one of them, automatic update, allows network access)
+            var updated = _settings.Clone();
+            updated.KeepRunningInTray = _tray.IsChecked == true;
+            updated.NotifyRed = _red.IsChecked == true;
+            updated.NotifyOrange = _orange.IsChecked == true;
+            updated.AutoUpdateThreatData = _autoIntel.IsChecked == true;
+            if (_interval.IsEnabled && _interval.SelectedItem is ComboBoxItem sel) updated.ScanIntervalSeconds = (int)sel.Tag;
+            try { updated.Save(_baseDir); }
             catch (Exception ex) { MessageBox.Show(this, "Could not save the settings:\n" + ex.Message, Title); return; }
+            _settings.CopyFrom(updated);
 
             if (_isAdmin)
             {

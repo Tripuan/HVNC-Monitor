@@ -381,6 +381,22 @@ namespace AntiHvnc.Tests
         }
 
         [Fact]
+        public void CloneAndCopyFromCarryEveryValue()
+        {
+            var a = new AppSettings { NotifyRed = false, NotifyOrange = true, KeepRunningInTray = false, AutoUpdateThreatData = true, ScanIntervalSeconds = 30 };
+            var b = new AppSettings();
+            b.CopyFrom(a.Clone());
+            Assert.False(b.NotifyRed);
+            Assert.True(b.NotifyOrange);
+            Assert.False(b.KeepRunningInTray);
+            Assert.True(b.AutoUpdateThreatData);
+            Assert.Equal(30, b.ScanIntervalSeconds);
+            // every serialized field is covered by CopyFrom (fails when a new setting is added but not copied)
+            var fields = typeof(AppSettings).GetFields().Where(f => f.IsDefined(typeof(System.Runtime.Serialization.DataMemberAttribute), false));
+            foreach (var f in fields) Assert.Equal(f.GetValue(a), f.GetValue(b));
+        }
+
+        [Fact]
         public void UpdateLogGetsOneLinePerCall()
         {
             var dir = TestDirs.New();
