@@ -321,7 +321,7 @@ namespace AntiHvnc
                 else if (sig.Status == "Revoked")
                 {
                     s.Base = "Orange";
-                    reasons.Add(new Reason("Red", "The signing certificate was REVOKED - often a stolen certificate used by malware"));
+                    reasons.Add(new Reason("Red", "The signing certificate was REVOKED or is blocked by Windows - often a stolen certificate used by malware"));
                 }
                 else
                 {

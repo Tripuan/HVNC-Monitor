@@ -180,11 +180,15 @@ namespace AntiHvnc.Tests
             finally { File.Delete(file); }
         }
 
+        // There is no positive test for SignerRevokedOffline: it needs a file signed with a certificate that Windows
+        // has cached as revoked, or one in the machine's Disallowed store, and adding either would change the
+        // test machine's certificate stores. The positive path is the X509ChainStatusFlags check in Native.cs.
         [Fact]
         public void ValidlySignedFileIsNotReportedAsRevoked()
         {
             // the test host carries an embedded Microsoft signature
             var host = Process.GetCurrentProcess().MainModule.FileName;
+            Assert.Equal("Valid", Native.VerifySignature(host).Status);   // otherwise the checks below prove nothing
             Assert.False(Native.SignerRevokedOffline(host));
             Assert.NotEqual("Revoked", Native.VerifySignature(host).Status);
         }

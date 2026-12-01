@@ -628,7 +628,7 @@ function Get-HvncProcStatic($P, $ByPid) {
         }
         elseif ($sig.Status -eq 'Revoked') {
             $base = 'Orange'
-            Add-HvncReason $reasons Red 'The signing certificate was REVOKED - often a stolen certificate used by malware'
+            Add-HvncReason $reasons Red 'The signing certificate was REVOKED or is blocked by Windows - often a stolen certificate used by malware'
         }
         else {
             $base = 'Orange'
