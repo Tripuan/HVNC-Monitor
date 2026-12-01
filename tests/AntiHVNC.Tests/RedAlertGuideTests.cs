@@ -54,6 +54,28 @@ namespace AntiHvnc.Tests
             Assert.Contains(drv, s => s.Text.Contains("cannot be ended"));
         }
 
+        [Theory]
+        [InlineData("svchost", @"C:\Temp\HvncSim\svchost.exe", true)]          // same program
+        [InlineData("SVCHOST", @"c:\temp\hvncsim\SVCHOST.EXE", true)]          // case does not matter
+        [InlineData("svchost", null, true)]                                     // path unreadable: the name must do
+        [InlineData("notepad", @"C:\Windows\notepad.exe", false)]              // PID reused by another program
+        [InlineData("svchost", @"C:\Windows\System32\svchost.exe", false)]     // same name, different file
+        public void EndProcessOnlyEndsTheProgramTheRowDescribes(string runningName, string runningPath, bool expected)
+        {
+            var row = new Item { Category = "Process", Level = "Red", Process = "svchost.exe", Pid = 4242, Path = @"C:\Temp\HvncSim\svchost.exe" };
+            Assert.Equal(expected, Engine.IsSameProgram(runningName, runningPath, row));
+        }
+
+        [Fact]
+        public void GuideTextCoversWorkPcsOfflineScansAndSafeBackups()
+        {
+            string all = string.Join(" ", RedAlertSteps.Build(Proc()).Select(s => s.Text));
+            Assert.Contains("IT or security contact", all);
+            Assert.Contains("Don't restart", all);
+            Assert.Contains("older definitions", all);
+            Assert.Contains("not programs or scripts", all);
+        }
+
         [Fact]
         public void SystemProcessesAndTheGeneralGuideHaveNoEndButton()
         {

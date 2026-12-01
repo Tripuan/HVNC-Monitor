@@ -50,7 +50,8 @@ namespace AntiHvnc
                 {
                     Title = "Stop using this PC for anything sensitive",
                     Text = "Don't sign in to your bank, email, shops or payment sites on this PC until this is sorted out. " +
-                           "HVNC is used to act in your name inside sites where you are already signed in."
+                           "HVNC is used to act in your name inside sites where you are already signed in. " +
+                           "On a work or school PC, tell your IT or security contact right away and let them handle it."
                 },
                 new GuideStep
                 {
@@ -60,7 +61,8 @@ namespace AntiHvnc
                 new GuideStep
                 {
                     Title = "Keep the evidence",
-                    Text = "Save a report before you change anything. It helps an expert, your bank or the police later."
+                    Text = "Save a report before you change anything. It helps an expert, your bank or the police later. " +
+                           "Don't restart or shut down the PC before this: a restart can remove the hidden desktop and other traces."
                 }.Button("Export report", GuideAction.ExportReport).Button("Open logs folder", GuideAction.OpenLogs)
             };
 
@@ -90,7 +92,8 @@ namespace AntiHvnc
             {
                 Title = "Scan the PC",
                 Text = "In Windows Security run a Full scan, then the \"Microsoft Defender Offline scan\": it restarts the PC and " +
-                       "checks it before Windows starts, which finds malware that hides while Windows runs."
+                       "checks it before Windows starts, which finds malware that hides while Windows runs. While offline, Defender " +
+                       "can't update itself; scanning with slightly older definitions is still better than reconnecting now."
             }.Button("Open Windows Security", GuideAction.OpenWindowsSecurity));
 
             steps.Add(new GuideStep
@@ -104,8 +107,8 @@ namespace AntiHvnc
             steps.Add(new GuideStep
             {
                 Title = "If it comes back, or you are not sure",
-                Text = "Ask a professional for help. After a confirmed HVNC infection the surest fix is to back up your " +
-                       "documents and reinstall Windows."
+                Text = "Ask a professional for help. After a confirmed HVNC infection the surest fix is to reinstall Windows: " +
+                       "back up only your documents and photos (not programs or scripts), scan the backup, then reinstall."
             });
             return steps;
         }

@@ -530,7 +530,7 @@ namespace AntiHvnc
                 FileName = "hvnc-report-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm") + ".csv",
                 Filter = "CSV file (*.csv)|*.csv"
             };
-            if (dlg.ShowDialog(this) != true) return;
+            if (dlg.ShowDialog(DialogOwner) != true) return;
             try
             {
                 Report.WriteCsv(dlg.FileName, snap);
@@ -625,17 +625,34 @@ namespace AntiHvnc
             if (i == null || i.Pid <= 4) return;
             string msg = "End process " + i.Process + " (PID " + i.Pid + ")?\n\n" + i.Path +
                          "\n\nUnsaved work in that program will be lost. This does not remove malware from the disk - run a full antivirus scan as well.";
-            if (MessageBox.Show(this, msg, "End process", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            if (MessageBox.Show(DialogOwner, msg, "End process", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             try
             {
-                using (var p = Process.GetProcessById(i.Pid)) p.Kill();
+                using (var p = Process.GetProcessById(i.Pid))
+                {
+                    // the row (or an open guide) may be older than the process list: never end a different
+                    // program that has since been given the same PID
+                    string runningPath = null;
+                    try { runningPath = p.MainModule?.FileName; } catch (Exception) { }
+                    if (!Engine.IsSameProgram(p.ProcessName, runningPath, i))
+                    {
+                        Message(i.Process + " (PID " + i.Pid + ") has already ended. Nothing was stopped.");
+                        RequestScan();
+                        return;
+                    }
+                    p.Kill();
+                }
                 StatusText.Text = "Ended " + i.Process + " (PID " + i.Pid + ")";
                 RequestScan();
             }
+            catch (ArgumentException) { Message(i.Process + " (PID " + i.Pid + ") has already ended."); RequestScan(); }
             catch (Exception ex) { Message("Could not end the process:\n" + ex.Message + "\n\nTry 'Restart as Administrator'."); }
         }
 
-        private void Message(string text) => MessageBox.Show(this, text, "Anti-HVNC Monitor");
+        /// <summary>Owner for message boxes: the main window, or the guide while the main window is hidden in the tray.</summary>
+        private Window DialogOwner => IsVisible || _guide == null ? this : (Window)_guide;
+
+        private void Message(string text) => MessageBox.Show(DialogOwner, text, "Anti-HVNC Monitor");
 
         // ------------------------------------------------------------------ self-test screenshot
         private static void SaveScreenshot(Window win, string file)
