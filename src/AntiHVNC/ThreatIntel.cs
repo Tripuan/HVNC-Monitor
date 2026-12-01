@@ -43,6 +43,22 @@ namespace AntiHvnc
             [DataMember(Name = "sources")] public List<SourceInfo> Sources;
             [DataMember(Name = "servers")] public List<ServerEntry> Servers;
             [DataMember(Name = "domains")] public List<DomainEntry> Domains;
+            /// <summary>Known-bad files by SHA256 (MalwareBazaar samples, LOLDrivers drivers). Optional.</summary>
+            [DataMember(Name = "files")] public List<FileEntry> Files;
+        }
+
+        [DataContract]
+        public sealed class FileEntry
+        {
+            [DataMember(Name = "sha256")] public string Sha256;
+            [DataMember(Name = "name")] public string Name;
+            [DataMember(Name = "family")] public string Family;
+            [DataMember(Name = "source")] public string Source;
+            /// <summary>"malware", "malicious-driver" or "vulnerable-driver".</summary>
+            [DataMember(Name = "kind")] public string Kind;
+            [DataMember(Name = "confidence")] public int Confidence;
+            [DataMember(Name = "lastSeen")] public string LastSeen;
+            [DataMember(Name = "ref")] public string Ref;
         }
 
         [DataContract]
@@ -85,7 +101,8 @@ namespace AntiHvnc
             public string Level;        // "Red" or "Orange"
             public string Family, Source, Ref, LastSeen, Indicator;
             public int Confidence;
-            public string Kind;         // "ip:port", "ip" (same IP, other port) or "domain"
+            public string Kind;         // "ip:port", "ip" (same IP, other port), "domain", "malware", "malicious-driver", "vulnerable-driver"
+            public string Name;         // file name from the list (files only)
 
             public string Describe()
             {
@@ -93,6 +110,14 @@ namespace AntiHvnc
                 string what;
                 switch (Kind)
                 {
+                    case "malware":
+                        what = "This exact file is KNOWN MALWARE (" + fam + ") - its SHA256 fingerprint is listed"; break;
+                    case "malicious-driver":
+                        what = "Known MALICIOUS driver is loaded" + (string.IsNullOrEmpty(Name) ? "" : " (" + Name + ")") +
+                               " - malware uses it to hide or to switch off security tools"; break;
+                    case "vulnerable-driver":
+                        what = "Known VULNERABLE driver is loaded" + (string.IsNullOrEmpty(Name) ? "" : " (" + Name + ")") +
+                               " - attackers load drivers like this to switch off security tools; update or remove the software that installed it"; break;
                     case "ip": what = "This IP address is a known " + fam + " server (listed on " + Indicator + ")"; break;
                     case "domain": what = "This host (" + Indicator + ") is a known " + fam + " server"; break;
                     default: what = "Connected to a known " + fam + " command-and-control server (" + Indicator + ")"; break;
@@ -109,11 +134,15 @@ namespace AntiHvnc
         private readonly Dictionary<string, ServerEntry> _ipPort = new Dictionary<string, ServerEntry>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, ServerEntry> _ipAny = new Dictionary<string, ServerEntry>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DomainEntry> _domains = new Dictionary<string, DomainEntry>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, FileEntry> _files = new Dictionary<string, FileEntry>(StringComparer.OrdinalIgnoreCase);
 
         public DateTime? Generated { get; private set; }
         public int ServerCount => _ipPort.Count + _ipAny.Count(kv => kv.Value.Port == 0);
         public int DomainCount => _domains.Count;
-        public bool IsEmpty => _ipPort.Count == 0 && _ipAny.Count == 0 && _domains.Count == 0;
+        public int FileCount => _files.Count;
+        /// <summary>Number of malicious / vulnerable driver fingerprints (the driver check only runs when this is &gt; 0).</summary>
+        public int DriverCount { get; private set; }
+        public bool IsEmpty => _ipPort.Count == 0 && _ipAny.Count == 0 && _domains.Count == 0 && _files.Count == 0;
         public List<SourceInfo> Sources { get; } = new List<SourceInfo>();
         public string LoadError { get; private set; }
         public bool HasLocalList { get; private set; }
@@ -128,7 +157,7 @@ namespace AntiHvnc
             if (IsEmpty && Generated == null)
                 return LoadError != null ? "Threat data: could not be read (" + LoadError + ")" : "Threat data: not downloaded yet";
             string age = Generated == null ? "date unknown" : "updated " + Age(nowUtc - Generated.Value) + " ago";
-            string s = string.Format("Threat data: {0:n0} servers, {1:n0} domains, {2}", ServerCount, DomainCount, age);
+            string s = string.Format("Threat data: {0:n0} servers, {1:n0} domains, {2:n0} file fingerprints, {3}", ServerCount, DomainCount, FileCount, age);
             if (HasLocalList) s += " + your intel.local.json";
             if (IsStale(nowUtc)) s += " - OUT OF DATE, click Update threat data";
             return s;
@@ -192,6 +221,43 @@ namespace AntiHvnc
                     d.Domain = dom;
                     if (!_domains.TryGetValue(dom, out var cur) || d.Confidence > cur.Confidence) _domains[dom] = d;
                 }
+            if (f.Files != null)
+                foreach (var e in f.Files)
+                {
+                    string h = NormalizeSha256(e.Sha256);
+                    if (h == null) continue;
+                    e.Sha256 = h;
+                    if (e.Kind != "malicious-driver" && e.Kind != "vulnerable-driver") e.Kind = "malware";
+                    if (_files.TryGetValue(h, out var cur) && FileSeverity(cur) >= FileSeverity(e)) continue;
+                    _files[h] = e;
+                }
+            DriverCount = _files.Values.Count(e => e.Kind != "malware");
+        }
+
+        // malicious beats vulnerable; then higher confidence
+        private static int FileSeverity(FileEntry e) => (e.Kind == "vulnerable-driver" ? 0 : 1000) + e.Confidence;
+
+        public static string NormalizeSha256(string h)
+        {
+            if (string.IsNullOrWhiteSpace(h)) return null;
+            h = h.Trim().ToUpperInvariant();
+            if (h.Length != 64) return null;
+            foreach (char c in h) if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))) return null;
+            return h;
+        }
+
+        /// <summary>Checks a file by its SHA256. Malware and malicious drivers are Red (Orange below 75 % confidence),
+        /// vulnerable drivers are Orange.</summary>
+        public Hit MatchFile(string sha256)
+        {
+            string h = NormalizeSha256(sha256);
+            if (h == null || !_files.TryGetValue(h, out var e)) return null;
+            string level = e.Kind == "vulnerable-driver" || e.Confidence < RedConfidence ? "Orange" : "Red";
+            return new Hit
+            {
+                Level = level, Family = e.Family, Source = e.Source, Ref = e.Ref, LastSeen = e.LastSeen,
+                Confidence = e.Confidence, Kind = e.Kind, Indicator = h, Name = e.Name
+            };
         }
 
         private static void Keep(Dictionary<string, ServerEntry> map, string key, ServerEntry s)
@@ -370,8 +436,8 @@ namespace AntiHvnc
                     return new UpdateResult
                     {
                         Ok = true, Intel = ti,
-                        Message = string.Format("Threat data updated: {0:n0} servers, {1:n0} domains (built {2:yyyy-MM-dd HH:mm} UTC).",
-                            ti.ServerCount, ti.DomainCount, ti.Generated ?? DateTime.MinValue)
+                        Message = string.Format("Threat data updated: {0:n0} servers, {1:n0} domains, {2:n0} file fingerprints (built {3:yyyy-MM-dd HH:mm} UTC).",
+                            ti.ServerCount, ti.DomainCount, ti.FileCount, ti.Generated ?? DateTime.MinValue)
                     };
                 }
             }

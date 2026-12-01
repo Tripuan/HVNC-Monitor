@@ -297,8 +297,11 @@ namespace AntiHvnc.Tests
             {
                 string outFile = Path.Combine(dir, "intel.json");
                 var psi = new ProcessStartInfo("powershell.exe",
-                    "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -OutFile \"" + outFile + "\" -ThreatFoxFile \"" +
-                    Path.Combine(fx, "threatfox-sample.json") + "\" -FeodoFile \"" + Path.Combine(fx, "feodo-sample.json") + "\"")
+                    "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -Offline -OutFile \"" + outFile + "\"" +
+                    " -ThreatFoxFile \"" + Path.Combine(fx, "threatfox-sample.json") + "\"" +
+                    " -FeodoFile \"" + Path.Combine(fx, "feodo-sample.json") + "\"" +
+                    " -MalwareBazaarFile \"" + Path.Combine(fx, "malwarebazaar-sample.json") + "\"" +
+                    " -LolDriversFile \"" + Path.Combine(fx, "loldrivers-sample.json") + "\"")
                 { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
                 // dotnet test may hand down a PowerShell 7 module path, which breaks Windows PowerShell module loading
                 psi.EnvironmentVariables.Remove("PSModulePath");
@@ -325,7 +328,29 @@ namespace AntiHvnc.Tests
                 Assert.Null(ti.Match("203.0.113.13", 443, null));
                 Assert.Equal("Red", ti.Match("198.51.100.20", 8080, null).Level);
                 Assert.Equal("Red", ti.Match("1.1.1.1", 443, "x.evil-hvnc.example").Level);
-                Assert.Equal(2, ti.Sources.Count);
+                Assert.Equal(4, ti.Sources.Count);
+
+                // MalwareBazaar: exe + dll kept, docx and the broken hash dropped.
+                // LOLDrivers: vulnerable (verified), malicious (unverified -> 60 %), and one malicious driver whose hash is also
+                // a MalwareBazaar sample (one entry; the MalwareBazaar "malware" entry wins the tie by order, both are Red).
+                Assert.Equal(4, ti.FileCount);
+                Assert.Equal(2, ti.DriverCount);
+                var mb = ti.MatchFile("1111111111111111111111111111111111111111111111111111111111111111");
+                Assert.Equal("Red", mb.Level);
+                Assert.Equal("malware", mb.Kind);
+                Assert.Equal("PureHVNC", mb.Family);
+                Assert.Equal("https://bazaar.abuse.ch/sample/1111111111111111111111111111111111111111111111111111111111111111/", mb.Ref);
+                Assert.Null(ti.MatchFile("3333333333333333333333333333333333333333333333333333333333333333"));
+                var vuln = ti.MatchFile("4444444444444444444444444444444444444444444444444444444444444444");
+                Assert.Equal("Orange", vuln.Level);
+                Assert.Equal("vulnerable-driver", vuln.Kind);
+                Assert.Equal("vuln-example.sys", vuln.Name);
+                Assert.Equal("https://www.loldrivers.io/drivers/aaaaaaaa-0000-0000-0000-000000000001/", vuln.Ref);
+                var evil = ti.MatchFile("5555555555555555555555555555555555555555555555555555555555555555");
+                Assert.Equal("malicious-driver", evil.Kind);
+                Assert.Equal("Orange", evil.Level);   // unverified entry: 60 % confidence
+                Assert.Equal("evil-example.sys", evil.Name);
+                Assert.Equal("Red", ti.MatchFile("2222222222222222222222222222222222222222222222222222222222222222").Level);
 
                 // the .sha256 file matches, as the download code expects
                 string sha = File.ReadAllText(outFile + ".sha256").Split(' ')[0];
@@ -406,6 +431,151 @@ namespace AntiHvnc.Tests
                 var snap = engine.Scan();
                 Assert.Equal(1, engine.Intel.ServerCount);
                 Assert.Contains("1 servers", snap.IntelStatus);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+    }
+
+    public class FileIntelTests
+    {
+        private const string H1 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        private const string H2 = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+        private const string H3 = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+
+        private static ThreatIntel Load(string files) => ThreatIntel.FromFiles(ThreatIntel.ParseFile(
+            "{\"format\":1,\"generated\":\"2026-11-30T04:23:00Z\",\"servers\":[],\"domains\":[],\"files\":[" + files + "]}"));
+
+        [Fact]
+        public void MalwareIsRedAndCaseInsensitive()
+        {
+            var ti = Load("{\"sha256\":\"" + H1.ToLowerInvariant() + "\",\"family\":\"PureHVNC\",\"source\":\"MalwareBazaar\",\"kind\":\"malware\",\"confidence\":100}");
+            var hit = ti.MatchFile(H1);
+            Assert.Equal("Red", hit.Level);
+            Assert.Contains("KNOWN MALWARE (PureHVNC)", hit.Describe());
+            Assert.Equal(0, ti.DriverCount);
+        }
+
+        [Fact]
+        public void DriverKindsGetTheirOwnLevels()
+        {
+            var ti = Load(
+                "{\"sha256\":\"" + H1 + "\",\"name\":\"evil.sys\",\"kind\":\"malicious-driver\",\"confidence\":100}," +
+                "{\"sha256\":\"" + H2 + "\",\"name\":\"old.sys\",\"kind\":\"vulnerable-driver\",\"confidence\":100}");
+            Assert.Equal("Red", ti.MatchFile(H1).Level);
+            Assert.Contains("MALICIOUS driver", ti.MatchFile(H1).Describe());
+            Assert.Equal("Orange", ti.MatchFile(H2).Level);
+            Assert.Contains("VULNERABLE driver", ti.MatchFile(H2).Describe());
+            Assert.Equal(2, ti.DriverCount);
+        }
+
+        [Fact]
+        public void MaliciousBeatsVulnerableForTheSameHash()
+        {
+            var ti = Load(
+                "{\"sha256\":\"" + H1 + "\",\"kind\":\"vulnerable-driver\",\"confidence\":100}," +
+                "{\"sha256\":\"" + H1 + "\",\"kind\":\"malicious-driver\",\"confidence\":80}");
+            Assert.Equal("malicious-driver", ti.MatchFile(H1).Kind);
+            Assert.Equal(1, ti.FileCount);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("1234")]
+        [InlineData("ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ")]
+        public void BadHashesNeverMatch(string h)
+        {
+            var ti = Load("{\"sha256\":\"" + H3 + "\",\"kind\":\"malware\",\"confidence\":100}");
+            Assert.Null(ti.MatchFile(h));
+        }
+
+        [Fact]
+        public void OldFilesWithoutAFilesListStillLoad()
+        {
+            var ti = ThreatIntel.FromFiles(ThreatIntel.ParseFile("{\"format\":1,\"servers\":[],\"domains\":[]}"));
+            Assert.Equal(0, ti.FileCount);
+            Assert.Null(ti.MatchFile(H1));
+        }
+
+        [Theory]
+        [InlineData(@"\??\C:\Windows\system32\drivers\x.sys", @"C:\Windows\system32\drivers\x.sys")]
+        [InlineData(@"C:\WINDOWS\system32\drivers\ACPI.sys", @"C:\WINDOWS\system32\drivers\ACPI.sys")]
+        [InlineData("relative.sys", null)]
+        [InlineData("", null)]
+        public void DriverPathsAreNormalized(string input, string expected)
+        {
+            Assert.Equal(expected, Engine.NormalizeDriverPath(input));
+        }
+
+        [Fact]
+        public void SystemRootPathsUseTheWindowsFolder()
+        {
+            var p = Engine.NormalizeDriverPath(@"\SystemRoot\System32\drivers\x.sys");
+            Assert.Equal(Path.Combine(Environment.GetEnvironmentVariable("windir"), @"System32\drivers\x.sys"), p);
+        }
+    }
+
+    /// End to end: a running program or a loaded driver whose fingerprint is on the list turns up in a full scan.
+    public class EngineFileIntelTests
+    {
+        private static string Sha(string path)
+        {
+            using (var s = SHA256.Create())
+            using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                return BitConverter.ToString(s.ComputeHash(f)).Replace("-", "");
+        }
+
+        private static string Intel(string hash, string kind, string name) =>
+            "{\"format\":1,\"generated\":\"" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + "\",\"servers\":[],\"domains\":[]," +
+            "\"files\":[{\"sha256\":\"" + hash + "\",\"name\":\"" + name + "\",\"family\":\"TestFamily\",\"source\":\"unit test\"," +
+            "\"kind\":\"" + kind + "\",\"confidence\":100,\"ref\":\"https://example.test/sample/1\"}]}";
+
+        [Fact]
+        public void RunningProgramOnTheMalwareListIsRed()
+        {
+            var me = Process.GetCurrentProcess();
+            string exe = me.MainModule.FileName;   // the test host
+            var dir = TestDirs.New();
+            try
+            {
+                var engine = new Engine(dir);
+                engine.SetIntel(ThreatIntel.FromFiles(ThreatIntel.ParseFile(Intel(Sha(exe), "malware", Path.GetFileName(exe)))));
+                var snap = engine.Scan();
+                var item = snap.Processes.First(p => p.Pid == me.Id);
+                Assert.Equal("Red", item.Level);
+                Assert.Contains("KNOWN MALWARE (TestFamily)", item.Reasons);
+                Assert.Contains("https://example.test/sample/1", item.Reasons);
+                Assert.NotNull(item.Threat);
+                Assert.True(snap.KnownBadFiles >= 1);
+                Assert.Equal("Red", snap.Health);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void LoadedDriverOnTheVulnerableListShowsAsOrangeDriverRow()
+        {
+            string driver = Engine.GetRunningDriverPaths().FirstOrDefault(p =>
+            {
+                try { using (File.OpenRead(p)) return true; } catch { return false; }
+            });
+            if (driver == null) return;   // no readable driver (unusual): nothing to test against
+
+            var dir = TestDirs.New();
+            try
+            {
+                var engine = new Engine(dir);
+                engine.SetIntel(ThreatIntel.FromFiles(ThreatIntel.ParseFile(Intel(Sha(driver), "vulnerable-driver", Path.GetFileName(driver)))));
+                var snap = engine.Scan();
+                var row = snap.Processes.FirstOrDefault(p => p.Category == "Driver");
+                Assert.NotNull(row);
+                Assert.Equal("Orange", row.Level);
+                Assert.Equal(driver, row.Path, StringComparer.OrdinalIgnoreCase);
+                Assert.Contains("VULNERABLE driver", row.Summary);
+
+                // switching the threat data off removes the row on the next scan
+                engine.SetIntel(ThreatIntel.Empty);
+                Assert.DoesNotContain(engine.Scan().Processes, p => p.Category == "Driver");
             }
             finally { TestDirs.Delete(dir); }
         }

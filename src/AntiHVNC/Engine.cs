@@ -172,8 +172,8 @@ namespace AntiHvnc
         private static void Format(List<Reason> list, string level, string signer, out string summary, out string text)
         {
             var sorted = list.Select((r, i) => new { r, i }).OrderByDescending(x => Sev[x.r.S]).ThenBy(x => x.i).Select(x => x.r).ToList();
-            text = string.Join("\r\n", sorted.Select(r => "[" + Tag[r.S] + "] " + r.T));
-            var top = sorted.FirstOrDefault(r => r.S == level);
+            text = string.Join("\r\n", sorted.Select(r => r.Raw ? r.T : "[" + Tag[r.S] + "] " + r.T));
+            var top = sorted.FirstOrDefault(r => !r.Raw && r.S == level);
             if (top != null && level != "Green") summary = top.T;
             else if (level == "Green" && !string.IsNullOrEmpty(signer)) summary = "Signed by " + signer;
             else if (top != null) summary = top.T;
@@ -487,6 +487,84 @@ namespace AntiHvnc
             _intel = ThreatIntel.Load(BaseDir);
         }
 
+        /// <summary>Files larger than this are not fingerprinted for the threat-data check (malware samples are small).</summary>
+        private const long MaxIntelHashBytes = 100L * 1024 * 1024;
+
+        /// <summary>SHA256 for the threat-data check, or null for unreadable or very large files. Cached per path.</summary>
+        private string IntelHash(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            if (_hash.TryGetValue(path, out var cached)) return cached.Length > 0 ? cached : null;
+            try { if (new FileInfo(path).Length > MaxIntelHashBytes) return null; } catch { return null; }
+            var h = FileHash(path);
+            return h.Length > 0 ? h : null;
+        }
+
+        private static IEnumerable<Reason> FileHitReasons(ThreatIntel.Hit hit, string prefix = null)
+        {
+            yield return new Reason(hit.Level, (prefix ?? "") + hit.Describe());
+            if (!string.IsNullOrEmpty(hit.Ref)) yield return new Reason("Info", "Threat report: " + hit.Ref, true);
+        }
+
+        // ------------------------------------------------------------------ loaded drivers (LOLDrivers check)
+        private List<Item> _driverItems = new List<Item>();
+        private ThreatIntel _driverIntel;
+
+        /// <summary>Full paths of the kernel drivers that are running now (WMI Win32_SystemDriver, works without admin).</summary>
+        internal static List<string> GetRunningDriverPaths()
+        {
+            var list = new List<string>();
+            try
+            {
+                using (var q = new ManagementObjectSearcher("SELECT PathName FROM Win32_SystemDriver WHERE State = 'Running'"))
+                using (var res = q.Get())
+                    foreach (ManagementObject o in res)
+                        using (o)
+                        {
+                            var p = NormalizeDriverPath(o["PathName"] as string);
+                            if (p != null) list.Add(p);
+                        }
+            }
+            catch { }
+            return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>Turns "\??\C:\x.sys", "\SystemRoot\System32\drivers\x.sys" or "System32\drivers\x.sys" into a normal path.</summary>
+        internal static string NormalizeDriverPath(string p)
+        {
+            if (string.IsNullOrWhiteSpace(p)) return null;
+            p = p.Trim().Trim('"');
+            if (p.StartsWith(@"\??\")) p = p.Substring(4);
+            if (p.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase)) p = System.IO.Path.Combine(WinDir ?? @"C:\Windows", p.Substring(12));
+            else if (p.StartsWith(@"System32\", StringComparison.OrdinalIgnoreCase)) p = System.IO.Path.Combine(WinDir ?? @"C:\Windows", p);
+            return System.IO.Path.IsPathRooted(p) ? p : null;
+        }
+
+        private void UpdateDrivers()
+        {
+            var items = new List<Item>();
+            if (_intel.DriverCount > 0)
+            {
+                foreach (var path in GetRunningDriverPaths())
+                {
+                    var hit = _intel.MatchFile(IntelHash(path));
+                    if (hit == null || hit.Kind == "malware" && hit.Level != "Red") continue;
+                    var reasons = FileHitReasons(hit).ToList();
+                    string name = System.IO.Path.GetFileName(path);
+                    var sig = Signature(path);
+                    items.Add(new Item
+                    {
+                        Key = "V|" + path, Category = "Driver", Level = hit.Level, Process = name, Path = path,
+                        Signer = sig.Signer, Summary = hit.Describe(),
+                        Reasons = string.Join("\r\n", reasons.Select(r => r.Raw ? r.T : "[" + Tag[r.S] + "] " + r.T)),
+                        Threat = hit.Describe(), ThreatLevel = hit.Level
+                    });
+                }
+            }
+            _driverItems = items;
+            _driverIntel = _intel;
+        }
+
         /// <summary>Used by tests and by the update button to swap in a freshly downloaded list.</summary>
         public void SetIntel(ThreatIntel intel)
         {
@@ -687,9 +765,10 @@ namespace AntiHvnc
             // first scan: check all program files in parallel (signatures + desktop-API scan)
             var newPaths = raw.Where(p => !string.IsNullOrEmpty(p.Path) && !_sig.ContainsKey(p.Path)).Select(p => p.Path)
                               .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            bool fileIntel = _intel.FileCount > 0;
             if (newPaths.Count > 4)
                 Parallel.ForEach(newPaths, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) },
-                    path => { Signature(path); FileScan(path); });
+                    path => { Signature(path); FileScan(path); if (fileIntel) IntelHash(path); });
 
             // 2. desktops
             var owners = new Dictionary<int, string>();
@@ -749,7 +828,15 @@ namespace AntiHvnc
                 if (dyn.TryGetValue(s.Pid, out var dl)) reasons.AddRange(dl);
                 if (_modules.TryGetValue(s.Key, out var mods))
                     foreach (var m in mods)
+                    {
                         reasons.Add(new Reason("Red", "Unsigned DLL from a user folder is loaded inside " + s.Name + ": " + m + " (possible injection)"));
+                        var dllHit = fileIntel ? _intel.MatchFile(IntelHash(m)) : null;
+                        if (dllHit != null) reasons.AddRange(FileHitReasons(dllHit, "Loaded DLL " + System.IO.Path.GetFileName(m) + ": "));
+                    }
+
+                // the program file itself is on the known-malware list (MalwareBazaar fingerprint)
+                ThreatIntel.Hit fileHit = fileIntel ? _intel.MatchFile(IntelHash(s.Path)) : null;
+                if (fileHit != null) reasons.AddRange(FileHitReasons(fileHit));
 
                 string level = MaxLevel(reasons, s.Base);
                 Format(reasons, level, s.Signer, out string summary, out string text);
@@ -757,11 +844,17 @@ namespace AntiHvnc
                 {
                     Key = "P|" + s.Key, Category = "Process", Level = level, Pid = s.Pid, Process = s.Name,
                     Path = s.Path, Signer = s.Signer, Parent = s.ParentText, CommandLine = s.Cmd, Desktop = deskName,
-                    Summary = summary, Reasons = text
+                    Summary = summary, Reasons = text,
+                    Threat = fileHit?.Describe(), ThreatLevel = fileHit?.Level
                 };
                 snap.Processes.Add(item);
                 procIndex[s.Pid] = item;
             }
+
+            // 6b. loaded drivers against LOLDrivers (every ~20 scans, and right after the threat data changed)
+            if (_tick % 20 == 1 || !ReferenceEquals(_driverIntel, _intel)) UpdateDrivers();
+            snap.Processes.AddRange(_driverItems);
+            snap.KnownBadFiles = snap.Processes.Count(p => p.Threat != null);
 
             // 7. connections
             snap.Connections.AddRange(GetConnections(procIndex));
@@ -814,6 +907,8 @@ namespace AntiHvnc
                 (snap.ProcOrange + snap.ConnOrange) + " unknown",
                 snap.Web443 + " connections on 443 (" + snap.Web443Trusted + " trusted)",
                 snap.RemoteAccess + " remote-access");
+            if (snap.KnownBadFiles > 0)
+                snap.Subline = snap.KnownBadFiles + " KNOWN MALWARE / BAD DRIVER file(s) on the threat list   |   " + snap.Subline;
             if (snap.KnownC2 > 0)
                 snap.Subline = snap.KnownC2 + " connection(s) to KNOWN ATTACKER SERVERS   |   " + snap.Subline;
             if (snap.ProcGray > 0 && !IsAdmin)
@@ -831,6 +926,7 @@ namespace AntiHvnc
                     switch (it.Category)
                     {
                         case "Desktop": msg = "Hidden desktop '" + it.Process + "': " + it.Summary; break;
+                        case "Driver": msg = "Driver " + it.Process + " (" + it.Path + "): " + it.Summary; break;
                         case "Connection": msg = it.Process + " (PID " + it.Pid + ") " + it.Direction.ToLowerInvariant() + " " + it.ServiceText + " " + it.Remote + ": " + it.Summary; break;
                         default: msg = it.Process + " (PID " + it.Pid + "): " + it.Summary; break;
                     }

@@ -68,16 +68,21 @@ flowchart LR
 
 | Colour | Meaning |
 |---|---|
-| рџџў **Green** | Trusted: signed by a known publisher, or on your own trusted list |
-| рџџ  **Orange** | Unknown: unsigned or unusual, but no HVNC sign on its own |
-| рџ”ґ **Red** | Suspicious: a hidden desktop, a program masquerading as a Windows file, a browser with remote debugging, a RAT / PureHVNC port, an injected DLLвЂ¦ |
-| вљЄ **Gray** | Could not be checked (run as Administrator for a full check) |
+| 🟢 **Green** | Trusted: signed by a known publisher, or on your own trusted list |
+| 🟠 **Orange** | Unknown: unsigned or unusual, but no HVNC sign on its own |
+| 🔴 **Red** | Suspicious: a hidden desktop, a program masquerading as a Windows file, a browser with remote debugging, a RAT / PureHVNC port, an injected DLL… |
+| ⚪ **Gray** | Could not be checked (run as Administrator for a full check) |
 
-### Known attacker servers (threat data)
+### Threat data: known attacker servers, malware files and bad drivers
 
-Click **Update threat data** to download the daily list of known command-and-control servers from
-[abuse.ch ThreatFox](https://threatfox.abuse.ch) and [Feodo Tracker](https://feodotracker.abuse.ch) (CC0).
-Any connection to a listed IP:port or domain turns **red**, and so does the program that made it.
+Click **Update threat data** to download the daily list built from public feeds:
+
+| Source | What | Effect in the monitor |
+|---|---|---|
+| [abuse.ch ThreatFox](https://threatfox.abuse.ch) + [Feodo Tracker](https://feodotracker.abuse.ch) (CC0) | Command-and-control servers (IP:port, domains) | A connection to one turns **red**, and so does the program that made it |
+| [MalwareBazaar](https://bazaar.abuse.ch) (CC0) | SHA256 of recent samples of PureHVNC, PureRAT, AsyncRAT, XWorm, Remcos, VenomRAT, DCRat and other HVNC-capable families | A running program (or injected DLL) with that exact fingerprint turns **red** |
+| [LOLDrivers](https://www.loldrivers.io) (Apache-2.0) | SHA256 of malicious and vulnerable Windows drivers | A loaded driver on the list gets a **red** (malicious) or **orange** (vulnerable) row |
+
 The comparison runs on your PC. The only network request is downloading one public file, and nothing about
 your PC is sent.
 
@@ -85,12 +90,14 @@ your PC is sent.
 flowchart LR
     TF[ThreatFox<br/>C2 IP:port + domains] --> W
     FD[Feodo Tracker<br/>botnet C2 IPs] --> W
+    MB[MalwareBazaar<br/>malware SHA256] --> W
+    LD[LOLDrivers<br/>driver SHA256] --> W
     W["GitHub Actions, daily<br/>tools/Build-ThreatIntel.ps1"] --> R[("threat-intel release<br/>intel.json + .sha256")]
     R -- "Update threat data<br/>(SHA256 + format checked)" --> X[AntiHVNC.exe<br/>local comparison]
     L[intel.local.json<br/>your own list] --> X
 ```
 
-Details, your own list (`intel.local.json`) and limits: [HVNC-notes.md](HVNC-notes.md#threat-data-known-attacker-servers).
+Details, your own list (`intel.local.json`) and limits: [HVNC-notes.md](HVNC-notes.md#threat-data-known-attacker-servers-and-known-bad-files).
 
 The six tiles at the top of the window (hidden desktops, suspicious, unknown, port 443, remote-access ports,
 not verified) are **clickable filters**. Each row has buttons to open the file location, look the hash up on
@@ -105,7 +112,7 @@ flowchart TB
         Window["MainWindow.xaml(.cs)<br/>tiles, tabs, filters, buttons"]
         Engine["Engine.cs<br/>all checks, colours, events, log, trusted.json"]
         Native["Native.cs<br/>P/Invoke wrappers"]
-        Intel["ThreatIntel.cs<br/>known C2 servers: load, update, match"]
+        Intel["ThreatIntel.cs<br/>threat data: load, update,<br/>match servers / files / drivers"]
         Models["Models.cs<br/>Item, Snapshot, EventItem"]
     end
 
@@ -139,7 +146,7 @@ Command-line options:
 | Option | What it does |
 |---|---|
 | `--no-elevate` | Don't ask for Administrator |
-| `--interval N` | Seconds between scans (1вЂ“60, default 3) |
+| `--interval N` | Seconds between scans (1–60, default 3) |
 | `--report file.csv` | One scan without a window. Writes the CSV and `file.csv.summary.txt`. Exit code 0 = green, 1 = orange, 2 = red |
 | `--update-intel` | Download the latest threat data and exit (or, with `--report`, update first, then scan) |
 
@@ -195,14 +202,14 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 ## Repository layout
 
 ```
-в”њв”Ђв”Ђ src/AntiHVNC/            C# source of AntiHVNC.exe
-в”њв”Ђв”Ђ tests/AntiHVNC.Tests/    xUnit tests
-в”њв”Ђв”Ђ tests/                   red-alert simulator (harmless)
-в”њв”Ђв”Ђ .github/workflows/       ci.yml, release.yml, threat-intel.yml (daily threat data)
-в”њв”Ђв”Ђ tools/                   Build-ThreatIntel.ps1
-в”њв”Ђв”Ђ Hvnc*.ps1                PowerShell version (fallback)
-в”њв”Ђв”Ђ HVNC-notes.md            research notes and how each check maps to them
-в””в”Ђв”Ђ build.cmd                local build
+├── src/AntiHVNC/            C# source of AntiHVNC.exe
+├── tests/AntiHVNC.Tests/    xUnit tests
+├── tests/                   red-alert simulator (harmless)
+├── .github/workflows/       ci.yml, release.yml, threat-intel.yml (daily threat data)
+├── tools/                   Build-ThreatIntel.ps1
+├── Hvnc*.ps1                PowerShell version (fallback)
+├── HVNC-notes.md            research notes and how each check maps to them
+└── build.cmd                local build
 ```
 
 ## Limits
@@ -223,5 +230,5 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 
 ## License
 
-[MIT](LICENSE) В© 2026 Tripuan. Provided as-is, without warranty: a detection aid, not a guarantee that a PC is
+[MIT](LICENSE) © 2026 Tripuan. Provided as-is, without warranty: a detection aid, not a guarantee that a PC is
 clean.

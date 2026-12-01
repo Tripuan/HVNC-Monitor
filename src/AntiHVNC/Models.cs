@@ -124,6 +124,8 @@ namespace AntiHvnc
         public int HiddenDesktops, RemoteAccess, RemoteRed, Web443, Web443Trusted, Web443Red, Web443Orange;
         /// <summary>Connections whose remote end is a known attacker server (threat data).</summary>
         public int KnownC2;
+        /// <summary>Programs, DLL hosts or drivers whose file is on the threat-data list (MalwareBazaar / LOLDrivers).</summary>
+        public int KnownBadFiles;
         public string Health, Headline, Subline;
         public string IntelStatus;
     }
