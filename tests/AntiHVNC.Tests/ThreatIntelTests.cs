@@ -250,6 +250,8 @@ namespace AntiHvnc.Tests
                     "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -OutFile \"" + outFile + "\" -ThreatFoxFile \"" +
                     Path.Combine(fx, "threatfox-sample.json") + "\" -FeodoFile \"" + Path.Combine(fx, "feodo-sample.json") + "\"")
                 { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+                // dotnet test may hand down a PowerShell 7 module path, which breaks Windows PowerShell module loading
+                psi.EnvironmentVariables.Remove("PSModulePath");
                 using (var p = Process.Start(psi))
                 {
                     string err = p.StandardError.ReadToEnd();

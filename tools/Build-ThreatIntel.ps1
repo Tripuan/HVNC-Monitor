@@ -143,7 +143,9 @@ $out = [ordered]@{
 $json = $out | ConvertTo-Json -Depth 5 -Compress
 $full = if ([IO.Path]::IsPathRooted($OutFile)) { $OutFile } else { Join-Path (Get-Location) $OutFile }
 [IO.File]::WriteAllText($full, $json, (New-Object Text.UTF8Encoding($false)))
-$hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
+# .NET instead of Get-FileHash: that cmdlet is missing when Windows PowerShell inherits a PowerShell 7 module path
+$sha = [Security.Cryptography.SHA256]::Create()
+try { $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($full))).Replace('-', '') } finally { $sha.Dispose() }
 [IO.File]::WriteAllText("$full.sha256", "$hash  $(Split-Path $full -Leaf)`n", (New-Object Text.ASCIIEncoding))
 
 Write-Host ("{0}: {1} servers, {2} domains (ThreatFox {3}{4}, Feodo {5}{6}) SHA256 {7}" -f $OutFile, @($srv).Count, @($dom).Count,
