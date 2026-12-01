@@ -91,7 +91,7 @@ change ports, so the program and signature checks matter more than the port.
 
 | File | What it is |
 |---|---|
-| `AntiHVNC.exe` | **The program.** One file, double-click to run. Needs nothing installed (uses .NET Framework 4.8, built into Windows 10 / 11). Copy it anywhere; it keeps `logs\` and `trusted.json` next to itself. |
+| `AntiHVNC.exe` | **The program.** One file, double-click to run. Needs nothing installed (uses .NET Framework 4.8, built into Windows 10 / 11). Copy it anywhere; it keeps `logs\`, `trusted.json` and `settings.json` next to itself. If you move it after turning on Start with Windows, open Settings once from the new place and save to re-point the task. |
 | `Start Anti-HVNC Monitor.cmd` | Starts `AntiHVNC.exe` (or the PowerShell version if the exe is missing). |
 | `src\AntiHVNC\` | C# source of the exe (`Engine.cs` = the checks above, `Native.cs` = Windows API calls, `MainWindow.xaml` = the window). |
 | `build.cmd` | Rebuilds `AntiHVNC.exe` from `src\` (needs the .NET SDK). |
@@ -146,6 +146,8 @@ Command-line options of `AntiHVNC.exe`:
 - `--no-elevate`: don't ask for Administrator.
 - `--interval N`: seconds between scans (1–60, default 3).
 - `--report file.csv`: run one scan without the window, write the CSV plus `file.csv.summary.txt`. Exit code 0 = green, 1 = orange, 2 = red.
+- `--background`: start hidden in the tray (the Start with Windows task uses this). Only one monitor runs per
+  user session: starting the exe again brings the running one to the front.
 - `--update-intel`: download the latest threat data and exit (0 = OK, 3 = failed; details in `logs\intel-update.log`).
   Combine with `--report` to update first, then scan. `--intel-url https://...` uses another copy of `intel.json`.
 

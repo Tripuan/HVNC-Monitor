@@ -51,6 +51,11 @@ namespace AntiHvnc
         private readonly AutoResetEvent _wake = new AutoResetEvent(false);
         private volatile bool _scanNow;
 
+        // background mode
+        private readonly AppSettings _settings;
+        private TrayIcon _tray;
+        private bool _exiting, _trayHintShown;
+
         private static readonly Dictionary<string, string> LevelHex = new Dictionary<string, string>
             { { "Red", "#F85149" }, { "Orange", "#E3A33B" }, { "Green", "#3FB950" }, { "Gray", "#8B949E" } };
 
@@ -93,9 +98,10 @@ namespace AntiHvnc
             SearchBox.TextChanged +=(s, e) => { _filterText = SearchBox.Text.Trim(); RefreshFilters(); };
             OnlyProblems.Click += (s, e) => { _onlyProblems = OnlyProblems.IsChecked == true; RefreshFilters(); };
             BtnScan.Click += (s, e) => { RequestScan(); StatusText.Text = "Scanning..."; };
-            BtnPause.Click += (s, e) => { _paused = !_paused; BtnPause.Content = _paused ? "Resume" : "Pause"; };
+            BtnPause.Click += (s, e) => TogglePause();
             BtnLogs.Click += (s, e) => { Directory.CreateDirectory(_engine.LogDir); Process.Start("explorer.exe", "\"" + _engine.LogDir + "\""); };
-            BtnAdmin.Click += (s, e) => { if (Program.RestartElevated(_opt)) Close(); };
+            BtnAdmin.Click += (s, e) => { if (Program.RestartElevated(_opt)) ExitApp(); };
+            BtnSettings.Click += (s, e) => OpenSettings();
             BtnExport.Click += (s, e) => ExportReport();
             BtnIntel.Click += async (s, e) => await UpdateThreatData();
             BtnOpen.Click += (s, e) => OpenLocation();
@@ -105,8 +111,20 @@ namespace AntiHvnc
             BtnKill.Click += (s, e) => EndProcess();
 
             SetSelected(null);
-            Loaded += (s, e) => StartScanner();
-            Closing += (s, e) => { _stop = true; _wake.Set(); };
+            _settings = AppSettings.Load(_engine.BaseDir);
+            if (string.IsNullOrEmpty(_opt.Screenshot)) CreateTray();
+
+            // the scanner runs whether or not the window is shown (Start with Windows starts hidden in the tray)
+            Dispatcher.BeginInvoke(new Action(StartScanner));
+            Closing += OnClosing;
+            // sign-out / shutdown: really exit instead of hiding in the tray, or Windows would wait for us
+            if (Application.Current != null) Application.Current.SessionEnding += (s, e) => _exiting = true;
+            Closed += (s, e) =>
+            {
+                _tray?.Dispose();
+                _tray = null;
+                Application.Current.Shutdown();
+            };
 
             if (!string.IsNullOrEmpty(_opt.Screenshot))
             {
@@ -119,9 +137,98 @@ namespace AntiHvnc
                     click.Tick += (s, e) => { click.Stop(); ToggleTile(tile); };
                     click.Start();
                 }
-                shot.Tick += (s, e) => { shot.Stop(); SaveScreenshot(_opt.Screenshot); Close(); };
+                shot.Tick += (s, e) => { shot.Stop(); SaveScreenshot(_opt.Screenshot); ExitApp(); };
                 shot.Start();
             }
+        }
+
+        // ------------------------------------------------------------------ tray / background mode
+        private void CreateTray()
+        {
+            try
+            {
+                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                using (var appIcon = System.Drawing.Icon.ExtractAssociatedIcon(exe))
+                    _tray = new TrayIcon(appIcon);
+            }
+            catch (Exception) { _tray = null; return; }   // no tray: closing the window simply exits, as before
+
+            _tray.OpenRequested += ShowFromTray;
+            _tray.NotificationClicked += () => { ShowFromTray(); Tabs.SelectedIndex = 3; };   // Alerts timeline
+            _tray.ScanRequested += RequestScan;
+            _tray.PauseRequested += TogglePause;
+            _tray.SettingsRequested += () => { ShowFromTray(); OpenSettings(); };
+            // after the menu click has finished: exiting disposes the tray and its menu
+            _tray.ExitRequested += () => Dispatcher.BeginInvoke(new Action(ExitApp));
+        }
+
+        /// <summary>Shows and brings the window to the front (tray icon, notification, or a second start of the exe).</summary>
+        public void ShowFromTray()
+        {
+            Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            Topmost = true; Topmost = false;   // reliably in front of other windows
+        }
+
+        /// <summary>Really stop the monitor (tray menu Exit, restart as Administrator, self-test).</summary>
+        private void ExitApp()
+        {
+            _exiting = true;
+            Close();
+        }
+
+        private void OnClosing(object sender, CancelEventArgs e)
+        {
+            if (!_exiting && _tray != null && _settings.KeepRunningInTray)
+            {
+                e.Cancel = true;
+                Hide();
+                if (!_trayHintShown)
+                {
+                    _trayHintShown = true;
+                    _tray.Notify("Green", "HVNC Monitor is still running",
+                        "Monitoring continues in the notification area. Right-click the icon and choose Exit to stop it.");
+                }
+                return;
+            }
+            _stop = true;
+            _wake.Set();
+        }
+
+        private void TogglePause()
+        {
+            _paused = !_paused;
+            BtnPause.Content = _paused ? "Resume" : "Pause";
+            _tray?.SetPaused(_paused);
+            if (_paused) _tray?.SetStatus("Gray", "paused");
+            else RequestScan();
+        }
+
+        private void OpenSettings()
+        {
+            string exe = Process.GetCurrentProcess().MainModule.FileName;
+            var dlg = new SettingsWindow(_settings, _engine.BaseDir, exe, _engine.IsAdmin);
+            if (IsVisible) dlg.Owner = this;
+            if (dlg.ShowDialog() == true) StatusText.Text = "Settings saved.";
+        }
+
+        /// <summary>One Windows notification per scan for findings that newly became red (or orange, if enabled).</summary>
+        private void NotifyNewFindings(Snapshot s)
+        {
+            if (_tray == null || s.Events.Count == 0) return;
+            var red = s.Events.Where(e => e.Level == "Red").ToList();
+            var orange = s.Events.Where(e => e.Level == "Orange").ToList();
+            if (red.Count > 0 && _settings.NotifyRed)
+                _tray.Notify("Red", red.Count == 1 ? "Suspicious activity found" : red.Count + " suspicious findings", Summarize(red));
+            else if (orange.Count > 0 && _settings.NotifyOrange)
+                _tray.Notify("Orange", orange.Count == 1 ? "Unknown program found" : orange.Count + " unknown programs", Summarize(orange));
+        }
+
+        private static string Summarize(List<EventItem> items)
+        {
+            string first = items[0].Message ?? "";
+            return items.Count == 1 ? first : first + "\n(+" + (items.Count - 1) + " more - click to see all)";
         }
 
         // ------------------------------------------------------------------ setup helpers
@@ -307,10 +414,12 @@ namespace AntiHvnc
             BtnIntel.ToolTip = s.IntelStatus + "\nDownloads the daily list of known attacker servers (abuse.ch ThreatFox + Feodo Tracker)." +
                                "\nNothing about this PC is sent; the comparison happens locally.";
 
+            if (!_paused) _tray?.SetStatus(s.Health, s.Headline);
+            NotifyNewFindings(s);
             if (s.Events.Any(e => e.Level == "Red"))
             {
                 SystemSounds.Exclamation.Play();
-                if (!s.First) Activate();
+                if (!s.First && IsVisible) Activate();
             }
         }
 

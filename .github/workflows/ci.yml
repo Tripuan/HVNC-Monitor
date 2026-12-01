@@ -37,6 +37,9 @@ jobs:
         run: dotnet build AntiHVNC.sln -c Release --no-restore -warnaserror
 
       - name: Test
+        # HVNC_TEST_SCHEDULED_TASK: also create, read back and delete a real (temporary) Task Scheduler task
+        env:
+          HVNC_TEST_SCHEDULED_TASK: '1'
         run: dotnet test AntiHVNC.sln -c Release --no-build --logger "trx;LogFileName=results.trx" --results-directory TestResults
 
       - name: Smoke test (one scan, no window)

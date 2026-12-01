@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Windows;
 
 namespace AntiHvnc
@@ -18,6 +19,8 @@ namespace AntiHvnc
         public int ScreenshotTile;   // 1-6: click that tile before the screenshot (self-test)
         public string ReportFile;
         public bool UpdateIntel;
+        /// <summary>Start hidden in the tray (used by the Start with Windows task).</summary>
+        public bool Background;
         public string IntelUrl = ThreatIntel.DefaultUrl;
 
         public static Options Parse(string[] args)
@@ -37,6 +40,7 @@ namespace AntiHvnc
                     case "--screenshot-tile": if (int.TryParse(Next(), out int k)) o.ScreenshotTile = k; break;
                     case "--report": o.ReportFile = Next(); break;
                     case "--update-intel": o.UpdateIntel = true; break;
+                    case "--background": o.Background = true; break;
                     case "--intel-url":
                         var u = Next();
                         if (u != null && u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) o.IntelUrl = u;
@@ -95,20 +99,73 @@ namespace AntiHvnc
                 catch (Exception ex) { File.WriteAllText(opt.ReportFile + ".err.txt", ex.ToString()); return 3; }
             }
 
-            // Ask for Administrator (recommended). If the user answers No, keep running with normal rights.
-            if (!engine.IsAdmin && !opt.NoElevate && string.IsNullOrEmpty(opt.Screenshot))
+            bool selfTest = !string.IsNullOrEmpty(opt.Screenshot);
+
+            // One monitor per user session: a second start brings the running one to the front instead.
+            SingleInstance single = null;
+            if (!selfTest)
             {
-                if (RestartElevated(opt)) return 0;
+                single = new SingleInstance();
+                // wait a little: "Restart as Administrator" starts the new copy just before the old one exits
+                if (!single.TryAcquire(TimeSpan.FromSeconds(opt.Background ? 2 : 3)))
+                {
+                    single.Dispose();
+                    return AlreadyRunning(opt);
+                }
             }
 
-            var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-            app.DispatcherUnhandledException += (s, e) =>
+            try
             {
-                MessageBox.Show("Unexpected error:\n" + e.Exception.Message, "Anti-HVNC Monitor", MessageBoxButton.OK, MessageBoxImage.Error);
-                e.Handled = true;
-            };
-            var win = new MainWindow(engine, opt);
-            return app.Run(win);
+                // Ask for Administrator (recommended). If the user answers No, keep running with normal rights.
+                if (!engine.IsAdmin && !opt.NoElevate && !opt.Background && !selfTest)
+                {
+                    single?.Release();
+                    if (RestartElevated(opt)) return 0;
+                    // UAC declined: another copy may have started in the meantime
+                    if (single != null && !single.TryAcquire(TimeSpan.FromSeconds(2))) return AlreadyRunning(opt);
+                }
+
+                // Closing the window may only hide it (tray), so the app ends when MainWindow says so.
+                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                app.DispatcherUnhandledException += (s, e) =>
+                {
+                    MessageBox.Show("Unexpected error:\n" + e.Exception.Message, "HVNC Monitor", MessageBoxButton.OK, MessageBoxImage.Error);
+                    e.Handled = true;
+                };
+                var win = new MainWindow(engine, opt);
+                if (single != null) WatchForShowRequests(win);
+                if (!opt.Background) win.Show();
+                return app.Run();
+            }
+            finally
+            {
+                single?.Dispose();
+            }
+        }
+
+        /// <summary>Another copy runs: ask it to show its window (or say where it is) and exit.</summary>
+        private static int AlreadyRunning(Options opt)
+        {
+            if (!opt.Background && !SingleInstance.SignalRunningCopy())
+                MessageBox.Show("HVNC Monitor is already running - look for its icon in the notification area (tray).",
+                    "HVNC Monitor", MessageBoxButton.OK, MessageBoxImage.Information);
+            return 0;
+        }
+
+        private static void WatchForShowRequests(MainWindow win)
+        {
+            var ev = SingleInstance.CreateShowEvent();
+            if (ev == null) return;
+            var t = new Thread(() =>
+            {
+                while (true)
+                {
+                    ev.WaitOne();
+                    try { win.Dispatcher.BeginInvoke(new Action(win.ShowFromTray)); }
+                    catch (Exception) { return; }   // dispatcher gone: the app is exiting
+                }
+            }) { IsBackground = true, Name = "HVNC show requests" };
+            t.Start();
         }
 
         /// <summary>Start a new elevated copy. Returns false if the UAC prompt was declined.</summary>
