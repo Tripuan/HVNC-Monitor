@@ -322,7 +322,7 @@ namespace AntiHvnc
             if (_intelBusy) return;
             _intelBusy = true;
             BtnIntel.IsEnabled = false;
-            StatusText.Text = "Downloading threat data...";
+            StatusText.Text = "Downloading threat data (can take up to a minute if GitHub is refreshing it)...";
             try
             {
                 var r = await ThreatIntel.DownloadAsync(_engine.BaseDir);

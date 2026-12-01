@@ -321,7 +321,12 @@ namespace AntiHvnc
         /// Downloads intel.json and intel.json.sha256 from <paramref name="url"/>, checks the hash and the format,
         /// and only then replaces the file in <paramref name="dir"/>. On any error the old file is kept.
         /// </summary>
-        public static async Task<UpdateResult> DownloadAsync(string dir, string url = DefaultUrl, HttpMessageHandler handler = null)
+        /// <summary>How often a checksum mismatch is retried, and the wait before each retry.</summary>
+        public const int MismatchRetries = 3;
+        public static readonly TimeSpan DefaultRetryDelay = TimeSpan.FromSeconds(10);
+
+        public static async Task<UpdateResult> DownloadAsync(string dir, string url = DefaultUrl, HttpMessageHandler handler = null,
+                                                             TimeSpan? retryDelay = null)
         {
             try
             {
@@ -331,13 +336,27 @@ namespace AntiHvnc
                     http.Timeout = TimeSpan.FromSeconds(60);
                     http.DefaultRequestHeaders.UserAgent.ParseAdd("HVNC-Monitor/" + typeof(ThreatIntel).Assembly.GetName().Version);
 
-                    byte[] data = await GetBytes(http, url).ConfigureAwait(false);
-                    string shaText = Encoding.ASCII.GetString(await GetBytes(http, url + ".sha256").ConfigureAwait(false));
-                    string expected = shaText.Trim().Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-                    string actual;
-                    using (var sha = SHA256.Create()) actual = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "");
-                    if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
-                        return new UpdateResult { Message = "Download damaged (SHA256 does not match) - kept the old threat data." };
+                    // Right after the daily upload, GitHub's download links can serve the new intel.json with the old
+                    // .sha256 (or the other way round) for about a minute. A mismatch is therefore retried a few times
+                    // before it is treated as a damaged download.
+                    byte[] data = null;
+                    bool matched = false;
+                    for (int attempt = 0; attempt <= MismatchRetries && !matched; attempt++)
+                    {
+                        if (attempt > 0) await Task.Delay(retryDelay ?? DefaultRetryDelay).ConfigureAwait(false);
+                        data = await GetBytes(http, url).ConfigureAwait(false);
+                        string shaText = Encoding.ASCII.GetString(await GetBytes(http, url + ".sha256").ConfigureAwait(false));
+                        string expected = shaText.Trim().Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+                        string actual;
+                        using (var sha = SHA256.Create()) actual = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "");
+                        matched = string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
+                    }
+                    if (!matched)
+                        return new UpdateResult
+                        {
+                            Message = "The threat data did not match its SHA256 checksum, even after several tries. It may be " +
+                                      "in the middle of its daily refresh on GitHub - try again in a few minutes. Kept the old threat data."
+                        };
 
                     var parsed = ParseFile(Encoding.UTF8.GetString(data));
 

@@ -194,10 +194,60 @@ namespace AntiHvnc.Tests
                 File.WriteAllText(target, "old");
                 var tampered = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Good).Replace("56001", "56002"));
                 var h = new FakeHandler(new Dictionary<string, byte[]> { [Url] = tampered, [Url + ".sha256"] = Sha(Good) });
-                var r = await ThreatIntel.DownloadAsync(dir, Url, h);
+                var r = await ThreatIntel.DownloadAsync(dir, Url, h, TimeSpan.Zero);
                 Assert.False(r.Ok);
                 Assert.Contains("SHA256", r.Message);
+                Assert.Contains("try again", r.Message);
                 Assert.Equal("old", File.ReadAllText(target));
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        /// Serves the old checksum for the first few requests, like GitHub's download links right after an upload.
+        private sealed class StaleThenFreshHandler : HttpMessageHandler
+        {
+            private readonly byte[] _staleSha;
+            private int _shaRequests;
+            public int ShaRequests => _shaRequests;
+            public int StaleFor;
+            public StaleThenFreshHandler(byte[] staleSha) { _staleSha = staleSha; }
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                byte[] body;
+                if (request.RequestUri.ToString().EndsWith(".sha256"))
+                    body = Interlocked.Increment(ref _shaRequests) <= StaleFor ? _staleSha : Sha(Good);
+                else
+                    body = Good;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) });
+            }
+        }
+
+        [Fact]
+        public async Task StaleChecksumRightAfterUploadIsRetried()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                var h = new StaleThenFreshHandler(Encoding.ASCII.GetBytes(new string('0', 64) + "  intel.json\n")) { StaleFor = 2 };
+                var r = await ThreatIntel.DownloadAsync(dir, Url, h, TimeSpan.Zero);
+                Assert.True(r.Ok, r.Message);
+                Assert.Equal(3, h.ShaRequests);
+                Assert.Equal(1, r.Intel.ServerCount);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public async Task RetriesStopAfterTheLimit()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                var h = new StaleThenFreshHandler(Encoding.ASCII.GetBytes(new string('0', 64) + "\n")) { StaleFor = int.MaxValue };
+                var r = await ThreatIntel.DownloadAsync(dir, Url, h, TimeSpan.Zero);
+                Assert.False(r.Ok);
+                Assert.Equal(ThreatIntel.MismatchRetries + 1, h.ShaRequests);
+                Assert.False(File.Exists(Path.Combine(dir, ThreatIntel.FileName)));
             }
             finally { TestDirs.Delete(dir); }
         }
