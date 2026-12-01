@@ -139,8 +139,8 @@ Command-line options of `AntiHVNC.exe`:
   - [abuse.ch ThreatFox](https://threatfox.abuse.ch) (CC0): command-and-control IP:port and domains of the last 7 days, confidence ≥ 50 %.
   - [Feodo Tracker](https://feodotracker.abuse.ch) (CC0): botnet C2 IPs.
   - [MalwareBazaar](https://bazaar.abuse.ch) (CC0): SHA256 of the latest (up to 1,000 each) exe / dll samples of PureHVNC,
-    PureRAT, AsyncRAT, XWorm, Remcos, VenomRAT, DCRat, NjRAT, QuasarRAT, AveMariaRAT (WarzoneRAT), LOBSHOT, TrickBot,
-    DarkGate, IcedID, plus anything tagged `hvnc`.
+    PureRAT, AsyncRAT, XWorm, RemcosRAT, VenomRAT, DCRat, NjRAT, QuasarRAT, AveMariaRAT (WarzoneRAT), LOBSHOT, TinyNuke,
+    TrickBot, DarkGate, IcedID, plus anything tagged `hvnc` (about 6,000 fingerprints in total).
   - [LOLDrivers](https://www.loldrivers.io) (Apache-2.0): SHA256 of malicious and vulnerable Windows drivers
     (attackers load vulnerable signed drivers to switch off security tools - "bring your own vulnerable driver").
 - **What is checked:** connections (servers / domains), every running program file and unsigned DLLs loaded into

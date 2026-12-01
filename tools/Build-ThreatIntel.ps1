@@ -33,8 +33,9 @@ param(
     [ValidateRange(1, 7)][int]$Days = 7,
     [ValidateRange(0, 100)][int]$MinConfidence = 50,
     # MalwareBazaar signature names of families that ship HVNC / hidden-desktop modules or are used with them
-    [string[]]$Families = @('PureHVNC', 'PureRAT', 'AsyncRAT', 'XWorm', 'Remcos', 'VenomRAT', 'DCRat', 'NjRAT',
-                            'QuasarRAT', 'AveMariaRAT', 'LOBSHOT', 'TrickBot', 'DarkGate', 'IcedID'),
+    # (names as MalwareBazaar spells them: e.g. "RemcosRAT", not "Remcos"; unknown names are listed in the source note)
+    [string[]]$Families = @('PureHVNC', 'PureRAT', 'AsyncRAT', 'XWorm', 'RemcosRAT', 'VenomRAT', 'DCRat', 'NjRAT',
+                            'QuasarRAT', 'AveMariaRAT', 'LOBSHOT', 'TinyNuke', 'TrickBot', 'DarkGate', 'IcedID'),
     [ValidateRange(1, 1000)][int]$SamplesPerFamily = 1000,
     # mainly for tests: read the feeds from local files instead of downloading them
     [string]$ThreatFoxFile,
