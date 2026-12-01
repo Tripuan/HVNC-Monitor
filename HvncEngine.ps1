@@ -479,6 +479,22 @@ function Get-HvncSignature([string]$Path) {
             if ($subj -match '^CN="([^"]+)"') { $e.Signer = $Matches[1] }
             elseif ($subj -match '^CN=([^,]+)') { $e.Signer = $Matches[1] }
             else { $e.Signer = $subj }
+
+            # Get-AuthenticodeSignature reports a revoked certificate only as NotTrusted / UnknownError with a
+            # localized message. Check the chain against the local revocation cache instead (no network, like the
+            # exe's WinVerifyTrust call) and report 'Revoked' explicitly.
+            if ($e.Status -ne 'Valid') {
+                $chain = New-Object System.Security.Cryptography.X509Certificates.X509Chain
+                try {
+                    $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::Offline
+                    $chain.ChainPolicy.RevocationFlag = [System.Security.Cryptography.X509Certificates.X509RevocationFlag]::EntireChain
+                    [void]$chain.Build($s.SignerCertificate)
+                    foreach ($cs in $chain.ChainStatus) {
+                        if ($cs.Status -band [System.Security.Cryptography.X509Certificates.X509ChainStatusFlags]::Revoked) { $e.Status = 'Revoked'; break }
+                    }
+                } catch {}
+                finally { $chain.Reset() }
+            }
         }
     } catch { $e.Status = 'Unreadable' }
     $script:HE.Sig[$Path] = $e
@@ -607,6 +623,10 @@ function Get-HvncProcStatic($P, $ByPid) {
             $base = 'Orange'
             Add-HvncReason $reasons Red 'Digital signature is BROKEN - the file was modified after it was signed'
         }
+        elseif ($sig.Status -eq 'Revoked') {
+            $base = 'Orange'
+            Add-HvncReason $reasons Red 'The signing certificate was REVOKED - often a stolen certificate used by malware'
+        }
         else {
             $base = 'Orange'
             Add-HvncReason $reasons Orange ("Not digitally signed ({0})" -f $sig.Status)
@@ -648,10 +668,11 @@ function Get-HvncProcStatic($P, $ByPid) {
             $isMain = $cmd -notmatch '--type='
             if ($cmd -match '--user-data-dir=(?:"([^"]+)"|(\S+))') { $userData = "$($Matches[1])$($Matches[2])" }
         }
-        if ($cmd -match '--remote-debugging-(port|pipe)') {
+        # only the main browser process: its helper processes inherit the same switches
+        if ($isMain -and $cmd -match '--remote-debugging-(port|pipe)') {
             Add-HvncReason $reasons Red 'Browser started with remote debugging ON - lets another program read its cookies and logged-in sessions'
         }
-        if ($cmd -match '--headless') {
+        if ($isMain -and $cmd -match '--headless') {
             Add-HvncReason $reasons Orange 'Browser running headless (no visible window)'
         }
         if ($isMain -and $userData -ne 'default' -and (Test-HvncUnder $userData $script:HvncTempRoots)) {
@@ -775,7 +796,7 @@ function Update-HvncDns {
 }
 
 function Get-HvncConnections($ProcIndex) {
-    Update-HvncDns
+    if ($script:HE.Tick % 2 -eq 1) { Update-HvncDns }   # every second scan, like the exe
     $items = New-Object 'System.Collections.Generic.List[Hvnc.Item]'
     $byKey = @{}
     $all = @(Get-NetTCPConnection -ErrorAction SilentlyContinue)
