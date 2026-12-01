@@ -46,6 +46,7 @@ and others). MITRE ATT&CK calls it **T1564.003 Hidden Window**. Background and s
 
 ```mermaid
 flowchart LR
+    I[(Threat data<br/>known C2 servers<br/>updated daily)] --> C5
     subgraph Windows["Read from Windows every 3 s"]
         D[Desktops in your session]
         P[Running programs<br/>path, parent, command line]
@@ -59,7 +60,7 @@ flowchart LR
     P --> C2{System name in the<br/>wrong folder?<br/>Odd parent?<br/>Remote debugging?<br/>Second browser on<br/>one profile?}
     S --> C3{Signed and<br/>trusted?}
     F --> C4{Unsigned program<br/>that creates desktops?}
-    N --> C5{Port 443, remote-access<br/>or RAT / PureHVNC port?}
+    N --> C5{Known attacker server?<br/>Port 443, remote-access<br/>or RAT / PureHVNC port?}
     L --> C6{Unsigned DLL from<br/>a user folder?}
 
     C1 & C2 & C3 & C4 & C5 & C6 --> R[Colour per row<br/>+ overall banner<br/>+ log file]
@@ -67,10 +68,29 @@ flowchart LR
 
 | Colour | Meaning |
 |---|---|
-| 🟢 **Green** | Trusted: signed by a known publisher, or on your own trusted list |
-| 🟠 **Orange** | Unknown: unsigned or unusual, but no HVNC sign on its own |
-| 🔴 **Red** | Suspicious: a hidden desktop, a program masquerading as a Windows file, a browser with remote debugging, a RAT / PureHVNC port, an injected DLL… |
-| ⚪ **Gray** | Could not be checked (run as Administrator for a full check) |
+| рџџў **Green** | Trusted: signed by a known publisher, or on your own trusted list |
+| рџџ  **Orange** | Unknown: unsigned or unusual, but no HVNC sign on its own |
+| рџ”ґ **Red** | Suspicious: a hidden desktop, a program masquerading as a Windows file, a browser with remote debugging, a RAT / PureHVNC port, an injected DLLвЂ¦ |
+| вљЄ **Gray** | Could not be checked (run as Administrator for a full check) |
+
+### Known attacker servers (threat data)
+
+Click **Update threat data** to download the daily list of known command-and-control servers from
+[abuse.ch ThreatFox](https://threatfox.abuse.ch) and [Feodo Tracker](https://feodotracker.abuse.ch) (CC0).
+Any connection to a listed IP:port or domain turns **red**, and so does the program that made it.
+The comparison runs on your PC. The only network request is downloading one public file, and nothing about
+your PC is sent.
+
+```mermaid
+flowchart LR
+    TF[ThreatFox<br/>C2 IP:port + domains] --> W
+    FD[Feodo Tracker<br/>botnet C2 IPs] --> W
+    W["GitHub Actions, daily<br/>tools/Build-ThreatIntel.ps1"] --> R[("threat-intel release<br/>intel.json + .sha256")]
+    R -- "Update threat data<br/>(SHA256 + format checked)" --> X[AntiHVNC.exe<br/>local comparison]
+    L[intel.local.json<br/>your own list] --> X
+```
+
+Details, your own list (`intel.local.json`) and limits: [HVNC-notes.md](HVNC-notes.md#threat-data-known-attacker-servers).
 
 The six tiles at the top of the window (hidden desktops, suspicious, unknown, port 443, remote-access ports,
 not verified) are **clickable filters**. Each row has buttons to open the file location, look the hash up on
@@ -85,6 +105,7 @@ flowchart TB
         Window["MainWindow.xaml(.cs)<br/>tiles, tabs, filters, buttons"]
         Engine["Engine.cs<br/>all checks, colours, events, log, trusted.json"]
         Native["Native.cs<br/>P/Invoke wrappers"]
+        Intel["ThreatIntel.cs<br/>known C2 servers: load, update, match"]
         Models["Models.cs<br/>Item, Snapshot, EventItem"]
     end
 
@@ -92,6 +113,7 @@ flowchart TB
     Program -- "--report file.csv" --> Engine
     Window -- "background thread every N s" --> Engine
     Engine --> Native
+    Engine --> Intel
     Engine --> Models
     Window --> Models
 
@@ -117,8 +139,9 @@ Command-line options:
 | Option | What it does |
 |---|---|
 | `--no-elevate` | Don't ask for Administrator |
-| `--interval N` | Seconds between scans (1–60, default 3) |
+| `--interval N` | Seconds between scans (1вЂ“60, default 3) |
 | `--report file.csv` | One scan without a window. Writes the CSV and `file.csv.summary.txt`. Exit code 0 = green, 1 = orange, 2 = red |
+| `--update-intel` | Download the latest threat data and exit (or, with `--report`, update first, then scan) |
 
 The release is not code-signed yet, so Windows SmartScreen may warn the first time you run it.
 
@@ -136,7 +159,7 @@ Needs the [.NET SDK](https://dotnet.microsoft.com/download) (any recent version)
 ```powershell
 git clone https://github.com/Tripuan/HVNC-Monitor.git
 cd HVNC-Monitor
-dotnet test AntiHVNC.sln -c Release      # build + 24 tests
+dotnet test AntiHVNC.sln -c Release      # build + all tests
 .\build.cmd                               # puts AntiHVNC.exe in the repo root
 ```
 
@@ -149,7 +172,7 @@ flowchart LR
 
     subgraph ci["CI (ci.yml, windows-latest)"]
         direction TB
-        b[Build, warnings = errors] --> t[24 xUnit tests]
+        b[Build, warnings = errors] --> t[xUnit tests]
         t --> s["Smoke scan: --report"]
         s --> a[AntiHVNC.exe as<br/>run download, 14 days]
         lint[PSScriptAnalyzer<br/>PowerShell files]
@@ -172,13 +195,14 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 ## Repository layout
 
 ```
-├── src/AntiHVNC/            C# source of AntiHVNC.exe
-├── tests/AntiHVNC.Tests/    xUnit tests
-├── tests/                   red-alert simulator (harmless)
-├── .github/workflows/       ci.yml, release.yml
-├── Hvnc*.ps1                PowerShell version (fallback)
-├── HVNC-notes.md            research notes and how each check maps to them
-└── build.cmd                local build
+в”њв”Ђв”Ђ src/AntiHVNC/            C# source of AntiHVNC.exe
+в”њв”Ђв”Ђ tests/AntiHVNC.Tests/    xUnit tests
+в”њв”Ђв”Ђ tests/                   red-alert simulator (harmless)
+в”њв”Ђв”Ђ .github/workflows/       ci.yml, release.yml, threat-intel.yml (daily threat data)
+в”њв”Ђв”Ђ tools/                   Build-ThreatIntel.ps1
+в”њв”Ђв”Ђ Hvnc*.ps1                PowerShell version (fallback)
+в”њв”Ђв”Ђ HVNC-notes.md            research notes and how each check maps to them
+в””в”Ђв”Ђ build.cmd                local build
 ```
 
 ## Limits
@@ -199,5 +223,5 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 
 ## License
 
-[MIT](LICENSE) © 2026 Tripuan. Provided as-is, without warranty: a detection aid, not a guarantee that a PC is
+[MIT](LICENSE) В© 2026 Tripuan. Provided as-is, without warranty: a detection aid, not a guarantee that a PC is
 clean.

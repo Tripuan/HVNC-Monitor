@@ -1,0 +1,12 @@
+{
+  "query_status": "ok",
+  "data": [
+    { "id": "1001", "ioc": "203.0.113.10:56001", "threat_type": "botnet_cc", "ioc_type": "ip:port", "malware": "win.purehvnc", "malware_printable": "PureHVNC", "confidence_level": 100, "first_seen": "2026-11-28 10:00:00 UTC", "last_seen": "2026-11-30 12:00:00 UTC", "tags": ["hvnc"] },
+    { "id": "1002", "ioc": "203.0.113.11:4782", "threat_type": "botnet_cc", "ioc_type": "ip:port", "malware": "win.quasar_rat", "malware_printable": "Quasar RAT", "confidence_level": 50, "first_seen": "2026-11-29 08:00:00 UTC", "last_seen": null, "tags": null },
+    { "id": "1003", "ioc": "192.168.1.5:443", "threat_type": "botnet_cc", "ioc_type": "ip:port", "malware": "win.remcos", "malware_printable": "Remcos", "confidence_level": 100, "first_seen": "2026-11-29 08:00:00 UTC", "last_seen": null, "tags": null },
+    { "id": "1004", "ioc": "evil-hvnc.example", "threat_type": "botnet_cc", "ioc_type": "domain", "malware": "win.lobshot", "malware_printable": "LOBSHOT", "confidence_level": 90, "first_seen": "2026-11-30 01:00:00 UTC", "last_seen": null, "tags": null },
+    { "id": "1005", "ioc": "203.0.113.12:80", "threat_type": "payload_delivery", "ioc_type": "ip:port", "malware": "win.xworm", "malware_printable": "XWorm", "confidence_level": 100, "first_seen": "2026-11-30 01:00:00 UTC", "last_seen": null, "tags": null },
+    { "id": "1006", "ioc": "203.0.113.13:443", "threat_type": "botnet_cc", "ioc_type": "ip:port", "malware": "win.asyncrat", "malware_printable": "AsyncRAT", "confidence_level": 25, "first_seen": "2026-11-30 01:00:00 UTC", "last_seen": null, "tags": null },
+    { "id": "1007", "ioc": "0123456789abcdef0123456789abcdef", "threat_type": "payload", "ioc_type": "md5_hash", "malware": "win.remcos", "malware_printable": "Remcos", "confidence_level": 100, "first_seen": "2026-11-30 01:00:00 UTC", "last_seen": null, "tags": null }
+  ]
+}

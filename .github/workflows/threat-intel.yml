@@ -1,0 +1,50 @@
+name: Threat data
+
+# Builds intel.json (known attacker / C2 servers from abuse.ch ThreatFox + Feodo Tracker) every day and
+# publishes it on the "threat-intel" pre-release, where AntiHVNC.exe downloads it from:
+#   https://github.com/Tripuan/HVNC-Monitor/releases/download/threat-intel/intel.json
+# Needs the repository secret ABUSECH_AUTH_KEY (free key from https://auth.abuse.ch/). Without it the file
+# is built from Feodo Tracker only and the run shows a warning.
+on:
+  schedule:
+    - cron: '23 4 * * *'     # daily, 04:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: threat-intel
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build intel.json
+        shell: pwsh
+        env:
+          ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+        run: |
+          ./tools/Build-ThreatIntel.ps1 -OutFile intel.json -WarningVariable w
+          if ($w) { $w | ForEach-Object { Write-Host "::warning::$_" } }
+          $j = Get-Content intel.json -Raw | ConvertFrom-Json
+          "### Threat data`n" + ($j.sources | ForEach-Object { "- **$($_.name)**: $($_.count) entries $($_.note)" } | Out-String) +
+            "`n$($j.servers.Count) servers, $($j.domains.Count) domains, generated $($j.generated)" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Publish to the threat-intel release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view threat-intel *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create threat-intel --prerelease --latest=false --target main `
+              --title "Threat data (updated daily)" `
+              --notes "Known attacker (C2) servers for HVNC Monitor, rebuilt every day from abuse.ch ThreatFox and Feodo Tracker (CC0). Used by the **Update threat data** button. Not a program release."
+            if ($LASTEXITCODE) { throw "could not create the release" }
+          }
+          gh release upload threat-intel intel.json intel.json.sha256 --clobber
+          if ($LASTEXITCODE) { throw "upload failed" }

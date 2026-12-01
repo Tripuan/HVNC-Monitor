@@ -17,6 +17,8 @@ namespace AntiHvnc
         public int ScreenshotTab;
         public int ScreenshotTile;   // 1-6: click that tile before the screenshot (self-test)
         public string ReportFile;
+        public bool UpdateIntel;
+        public string IntelUrl = ThreatIntel.DefaultUrl;
 
         public static Options Parse(string[] args)
         {
@@ -34,6 +36,11 @@ namespace AntiHvnc
                     case "--screenshot-tab": if (int.TryParse(Next(), out int t)) o.ScreenshotTab = t; break;
                     case "--screenshot-tile": if (int.TryParse(Next(), out int k)) o.ScreenshotTile = k; break;
                     case "--report": o.ReportFile = Next(); break;
+                    case "--update-intel": o.UpdateIntel = true; break;
+                    case "--intel-url":
+                        var u = Next();
+                        if (u != null && u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) o.IntelUrl = u;
+                        break;
                 }
             }
             return o;
@@ -57,6 +64,21 @@ namespace AntiHvnc
             var opt = Options.Parse(args);
             var engine = new Engine(BaseDir);
 
+            // Headless: download the latest threat data (known attacker servers), then exit - or, combined with
+            // --report, continue with the scan. Result goes to logs\intel-update.log. Exit code 3 = failed.
+            if (opt.UpdateIntel)
+            {
+                var r = ThreatIntel.DownloadAsync(BaseDir, opt.IntelUrl).GetAwaiter().GetResult();
+                try
+                {
+                    Directory.CreateDirectory(engine.LogDir);
+                    File.AppendAllText(Path.Combine(engine.LogDir, "intel-update.log"),
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + r.Message + Environment.NewLine);
+                }
+                catch { }
+                if (string.IsNullOrEmpty(opt.ReportFile)) return r.Ok ? 0 : 3;
+            }
+
             // Headless: one scan, write a CSV report, exit. Example: AntiHVNC.exe --report C:\temp\report.csv
             if (!string.IsNullOrEmpty(opt.ReportFile))
             {
@@ -66,7 +88,8 @@ namespace AntiHvnc
                     Report.WriteCsv(opt.ReportFile, snap);
                     File.WriteAllText(opt.ReportFile + ".summary.txt",
                         snap.Headline + Environment.NewLine + snap.Subline + Environment.NewLine +
-                        "Scan took " + (snap.ScanMs / 1000).ToString("n1") + " s, administrator: " + (snap.IsAdmin ? "yes" : "no") + Environment.NewLine);
+                        "Scan took " + (snap.ScanMs / 1000).ToString("n1") + " s, administrator: " + (snap.IsAdmin ? "yes" : "no") + Environment.NewLine +
+                        snap.IntelStatus + Environment.NewLine);
                     return snap.Health == "Red" ? 2 : snap.Health == "Orange" ? 1 : 0;
                 }
                 catch (Exception ex) { File.WriteAllText(opt.ReportFile + ".err.txt", ex.ToString()); return 3; }

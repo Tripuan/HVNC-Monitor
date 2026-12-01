@@ -82,7 +82,7 @@ namespace AntiHvnc
                 [T4] = new TileFilter { Label = "Port 443 connections", Tab = s => TabNetIdx,
                     Match = i => i.Category == "Connection" && i.Port == 443 },
                 [T5] = new TileFilter { Label = "Remote-access ports", Tab = s => TabNetIdx,
-                    Match = i => i.Category == "Connection" && (i.Kind == "Remote" || i.Kind == "Rat" || i.Kind == "Malware") },
+                    Match = i => i.Category == "Connection" && (i.Kind == "Remote" || i.Kind == "Rat" || i.Kind == "Malware" || i.Kind == "C2") },
                 [T6] = new TileFilter { Label = "Not verified", Tab = s => TabProcIdx,
                     Match = i => i.Category == "Process" && i.Level == "Gray" },
             };
@@ -97,6 +97,7 @@ namespace AntiHvnc
             BtnLogs.Click += (s, e) => { Directory.CreateDirectory(_engine.LogDir); Process.Start("explorer.exe", "\"" + _engine.LogDir + "\""); };
             BtnAdmin.Click += (s, e) => { if (Program.RestartElevated(_opt)) Close(); };
             BtnExport.Click += (s, e) => ExportReport();
+            BtnIntel.Click += async (s, e) => await UpdateThreatData();
             BtnOpen.Click += (s, e) => OpenLocation();
             BtnCopy.Click += (s, e) => { if (!string.IsNullOrEmpty(DetailsBox.Text)) Clipboard.SetText(DetailsBox.Text); };
             BtnVT.Click += (s, e) => CheckVirusTotal();
@@ -294,13 +295,17 @@ namespace AntiHvnc
             string l443 = s.Web443Red > 0 ? "Red" : s.Web443Orange > 0 ? "Orange" : "Green";
             SetTile(T4, T4N, T4S, s.Web443, l443, s.Web443Trusted + " trusted, " + s.Web443Orange + " unknown, " + s.Web443Red + " suspicious");
 
-            string lrem = s.RemoteRed > 0 ? "Red" : s.RemoteAccess > 0 ? "Orange" : "Green";
-            SetTile(T5, T5N, T5S, s.RemoteAccess, lrem, s.RemoteAccess > 0 ? "open or active - see Network tab" : "none open or active");
+            string lrem = s.RemoteRed > 0 || s.KnownC2 > 0 ? "Red" : s.RemoteAccess > 0 ? "Orange" : "Green";
+            SetTile(T5, T5N, T5S, s.RemoteAccess, lrem,
+                s.KnownC2 > 0 ? s.KnownC2 + " to KNOWN attacker servers" : s.RemoteAccess > 0 ? "open or active - see Network tab" : "none open or active");
 
             SetTile(T6, T6N, T6S, s.ProcGray, "Gray", s.IsAdmin ? "protected system processes" : "restart as Administrator to check");
 
-            StatusText.Text = string.Format("Last scan {0:HH:mm:ss} ({1:n1} s)   |   refresh every {2} s   |   Administrator: {3}   |   {4} programs, {5} watched connections   |   log: {6}",
-                s.Time, s.ScanMs / 1000, _opt.Interval, s.IsAdmin ? "yes" : "no", s.Processes.Count, s.Connections.Count, _engine.LogDir);
+            if (!_intelBusy)
+                StatusText.Text = string.Format("Last scan {0:HH:mm:ss} ({1:n1} s)   |   refresh every {2} s   |   Administrator: {3}   |   {4} programs, {5} watched connections   |   {6}",
+                    s.Time, s.ScanMs / 1000, _opt.Interval, s.IsAdmin ? "yes" : "no", s.Processes.Count, s.Connections.Count, s.IntelStatus);
+            BtnIntel.ToolTip = s.IntelStatus + "\nDownloads the daily list of known attacker servers (abuse.ch ThreatFox + Feodo Tracker)." +
+                               "\nNothing about this PC is sent; the comparison happens locally.";
 
             if (s.Events.Any(e => e.Level == "Red"))
             {
@@ -310,6 +315,28 @@ namespace AntiHvnc
         }
 
         // ------------------------------------------------------------------ buttons
+        private bool _intelBusy;
+
+        private async System.Threading.Tasks.Task UpdateThreatData()
+        {
+            if (_intelBusy) return;
+            _intelBusy = true;
+            BtnIntel.IsEnabled = false;
+            StatusText.Text = "Downloading threat data...";
+            try
+            {
+                var r = await ThreatIntel.DownloadAsync(_engine.BaseDir);
+                StatusText.Text = r.Message;
+                if (r.Ok) RequestScan();
+                else Message(r.Message + "\n\nThe monitor keeps working with the data it already has.");
+            }
+            finally
+            {
+                _intelBusy = false;
+                BtnIntel.IsEnabled = true;
+            }
+        }
+
         private void ExportReport()
         {
             var snap = _lastSnap;
@@ -410,12 +437,12 @@ namespace AntiHvnc
         {
             var rows = snap.Desktops.Concat(snap.Connections).Concat(snap.Processes).OrderBy(i => i.LevelRank).ToList();
             var sb = new StringBuilder();
-            sb.AppendLine("\"Category\",\"Status\",\"Program\",\"PID\",\"Direction\",\"Service\",\"Local\",\"Remote\",\"RemoteHost\",\"Connections\",\"SignedBy\",\"StartedBy\",\"Path\",\"Why\",\"AllReasons\",\"CommandLine\"");
+            sb.AppendLine("\"Category\",\"Status\",\"Program\",\"PID\",\"Direction\",\"Service\",\"Local\",\"Remote\",\"RemoteHost\",\"Connections\",\"SignedBy\",\"StartedBy\",\"Path\",\"Why\",\"AllReasons\",\"CommandLine\",\"KnownThreat\"");
             foreach (var i in rows)
             {
                 var f = new[] { i.Category, i.LevelText, i.Process, i.PidText, i.Direction, i.ServiceText, i.Local, i.Remote, i.RemoteHost,
                                 i.Count > 0 ? i.Count.ToString() : "", i.Signer, i.Parent, i.Path, i.Summary,
-                                (i.Reasons ?? "").Replace("\r\n", " | "), i.CommandLine };
+                                (i.Reasons ?? "").Replace("\r\n", " | "), i.CommandLine, i.Threat };
                 sb.AppendLine(string.Join(",", f.Select(v => "\"" + (v ?? "").Replace("\"", "\"\"") + "\"")));
             }
             File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
