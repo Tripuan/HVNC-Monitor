@@ -84,7 +84,8 @@ Click **Update threat data** to download the daily list built from public feeds:
 | [LOLDrivers](https://www.loldrivers.io) (Apache-2.0) | SHA256 of malicious and vulnerable Windows drivers | A loaded driver on the list gets a **red** (malicious) or **orange** (vulnerable) row |
 
 The comparison runs on your PC. The only network request is downloading one public file, and nothing about
-your PC is sent.
+your PC is sent. To keep it current without clicking, turn on **Update the threat data automatically once a day**
+in Settings (off by default, so the monitor never goes online by itself unless you choose this).
 
 ```mermaid
 flowchart LR
@@ -144,7 +145,7 @@ and is kept as a fallback.
    current colour, and a Windows notification pops up for every new red finding. In **Settings**, turn on
    **Start with Windows** to start it in the tray each time you sign in. This creates a Task Scheduler task named
    "HVNC Monitor"; turning the setting off removes the task. Use **Exit** in the tray menu to stop monitoring.
-5. **Settings** also has the scan interval, the notification switches and your **trusted programs**. The list shows
+5. **Settings** also has the scan interval, the notification switches, automatic threat-data updates and your **trusted programs**. The list shows
    whether each trusted file is still unchanged (a changed file is no longer trusted), and lets you remove entries.
 
 Command-line options:

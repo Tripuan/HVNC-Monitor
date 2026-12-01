@@ -21,6 +21,8 @@ namespace AntiHvnc
         [DataMember(Name = "notifyOrange")] public bool NotifyOrange;
         /// <summary>Closing the window keeps the monitor running in the tray.</summary>
         [DataMember(Name = "keepRunningInTray")] public bool KeepRunningInTray;
+        /// <summary>Download the threat data in the background once a day. Off by default (the monitor stays offline).</summary>
+        [DataMember(Name = "autoUpdateThreatData")] public bool AutoUpdateThreatData;
         /// <summary>Seconds between scans (1-60). The --interval option overrides it.</summary>
         [DataMember(Name = "scanIntervalSeconds")] public int ScanIntervalSeconds;
 
@@ -41,6 +43,7 @@ namespace AntiHvnc
             NotifyOrange = false;
             KeepRunningInTray = true;
             ScanIntervalSeconds = DefaultInterval;
+            AutoUpdateThreatData = false;
         }
 
         public static AppSettings Load(string dir)

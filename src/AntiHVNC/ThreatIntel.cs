@@ -376,6 +376,35 @@ namespace AntiHvnc
             return s;
         }
 
+        // ------------------------------------------------------------------ automatic update (opt-in in Settings)
+        /// <summary>The published list is rebuilt once a day; older than this, it is worth fetching again.</summary>
+        public static readonly TimeSpan AutoUpdateMaxAge = TimeSpan.FromHours(24);
+        /// <summary>Never try more often than this, whether the last try worked or not (the file may not be newer yet).</summary>
+        public static readonly TimeSpan AutoUpdateMinGap = TimeSpan.FromHours(6);
+
+        /// <summary>
+        /// Whether the background check should download now: only when turned on, when the data is missing or older
+        /// than a day, and when the last attempt (successful or not) is at least 6 hours ago.
+        /// </summary>
+        public static bool ShouldAutoUpdate(DateTime nowUtc, bool enabled, DateTime? generatedUtc, DateTime? lastAttemptUtc)
+        {
+            if (!enabled) return false;
+            if (lastAttemptUtc.HasValue && nowUtc - lastAttemptUtc.Value < AutoUpdateMinGap) return false;
+            return generatedUtc == null || nowUtc - generatedUtc.Value >= AutoUpdateMaxAge;
+        }
+
+        /// <summary>Appends one line to logs\intel-update.log. Never throws.</summary>
+        public static void LogUpdate(string logDir, string message)
+        {
+            try
+            {
+                Directory.CreateDirectory(logDir);
+                File.AppendAllText(Path.Combine(logDir, "intel-update.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + message + Environment.NewLine, new UTF8Encoding(false));
+            }
+            catch (Exception) { }
+        }
+
         public sealed class UpdateResult
         {
             public bool Ok;

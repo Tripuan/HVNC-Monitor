@@ -20,6 +20,8 @@ namespace AntiHvnc
         public int ScreenshotTab;
         public int ScreenshotTile;   // 1-6: click that tile before the screenshot (self-test)
         public bool ScreenshotSettings;   // self-test: capture the Settings window instead of the main window
+        /// <summary>Testing: run even if a monitor is already running in this session (skips the one-copy rule).</summary>
+        public bool SeparateInstance;
         public string ReportFile;
         public bool UpdateIntel;
         /// <summary>Start hidden in the tray (used by the Start with Windows task).</summary>
@@ -47,6 +49,7 @@ namespace AntiHvnc
                     case "--update-intel": o.UpdateIntel = true; break;
                     case "--background": o.Background = true; break;
                     case "--screenshot-settings": o.ScreenshotSettings = true; break;
+                    case "--separate-instance": o.SeparateInstance = true; break;
                     case "--intel-url":
                         var u = Next();
                         if (u != null && u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) o.IntelUrl = u;
@@ -81,13 +84,7 @@ namespace AntiHvnc
             if (opt.UpdateIntel)
             {
                 var r = ThreatIntel.DownloadAsync(BaseDir, opt.IntelUrl).GetAwaiter().GetResult();
-                try
-                {
-                    Directory.CreateDirectory(engine.LogDir);
-                    File.AppendAllText(Path.Combine(engine.LogDir, "intel-update.log"),
-                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + r.Message + Environment.NewLine);
-                }
-                catch { }
+                ThreatIntel.LogUpdate(engine.LogDir, r.Message);
                 if (string.IsNullOrEmpty(opt.ReportFile)) return r.Ok ? 0 : 3;
             }
 
@@ -111,7 +108,7 @@ namespace AntiHvnc
 
             // One monitor per user session: a second start brings the running one to the front instead.
             SingleInstance single = null;
-            if (!selfTest)
+            if (!selfTest && !opt.SeparateInstance)
             {
                 single = new SingleInstance();
                 // wait a little: "Restart as Administrator" starts the new copy just before the old one exits

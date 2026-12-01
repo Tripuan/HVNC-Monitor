@@ -344,6 +344,59 @@ namespace AntiHvnc.Tests
         }
     }
 
+    public class AutoIntelUpdateTests
+    {
+        private static readonly DateTime Now = new DateTime(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
+
+        [Theory]
+        // enabled, data age (h, -1 = no data), last attempt (h ago, -1 = never), expected
+        [InlineData(false, -1, -1, false)]   // off: never, even without data
+        [InlineData(false, 72, -1, false)]
+        [InlineData(true, -1, -1, true)]     // on, no data yet
+        [InlineData(true, 30, -1, true)]     // on, data older than a day
+        [InlineData(true, 5, -1, false)]     // fresh data
+        [InlineData(true, 23, -1, false)]
+        [InlineData(true, 24, -1, true)]
+        [InlineData(true, 30, 2, false)]     // tried 2 h ago (maybe the server had nothing newer): wait
+        [InlineData(true, 30, 6, true)]      // 6 h later: try again
+        [InlineData(true, -1, 1, false)]     // no data, but a try just failed: wait before retrying
+        public void DownloadsOnlyWhenOnStaleAndNotTriedRecently(bool enabled, int ageHours, int lastHoursAgo, bool expected)
+        {
+            DateTime? generated = ageHours < 0 ? (DateTime?)null : Now.AddHours(-ageHours);
+            DateTime? last = lastHoursAgo < 0 ? (DateTime?)null : Now.AddHours(-lastHoursAgo);
+            Assert.Equal(expected, ThreatIntel.ShouldAutoUpdate(Now, enabled, generated, last));
+        }
+
+        [Fact]
+        public void AutomaticUpdateIsOffByDefaultAndRoundTrips()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                Assert.False(AppSettings.Load(dir).AutoUpdateThreatData);
+                new AppSettings { AutoUpdateThreatData = true }.Save(dir);
+                Assert.True(AppSettings.Load(dir).AutoUpdateThreatData);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void UpdateLogGetsOneLinePerCall()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                ThreatIntel.LogUpdate(Path.Combine(dir, "logs"), "automatic: first");
+                ThreatIntel.LogUpdate(Path.Combine(dir, "logs"), "manual: second");
+                var lines = File.ReadAllLines(Path.Combine(dir, "logs", "intel-update.log"));
+                Assert.Equal(2, lines.Length);
+                Assert.EndsWith("automatic: first", lines[0]);
+                Assert.EndsWith("manual: second", lines[1]);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+    }
+
     public class BackgroundOptionTests
     {
         [Fact]

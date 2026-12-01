@@ -146,6 +146,7 @@ Command-line options of `AntiHVNC.exe`:
 - `--no-elevate`: don't ask for Administrator.
 - `--interval N`: seconds between scans (1–60). Overrides the interval chosen in Settings (default 3).
 - `--report file.csv`: run one scan without the window, write the CSV plus `file.csv.summary.txt`. Exit code 0 = green, 1 = orange, 2 = red.
+- `--separate-instance`: for testing only - run even when a monitor is already running in this session.
 - `--background`: start hidden in the tray (the Start with Windows task uses this). Only one monitor runs per
   user session: starting the exe again brings the running one to the front.
 - `--update-intel`: download the latest threat data and exit (0 = OK, 3 = failed; details in `logs\intel-update.log`).
@@ -175,6 +176,10 @@ Command-line options of `AntiHVNC.exe`:
 - **Use:** the **Update threat data** button (or `--update-intel`) downloads the file next to `AntiHVNC.exe`,
   checks its SHA256 and format, and only then replaces the old one. Nothing about the PC is sent: all
   comparisons are local. Without the file, the monitor works exactly as before.
+- **Automatic update (opt-in):** with "Update the threat data automatically once a day" ticked in Settings, the
+  running monitor checks a minute after start and then every 10 minutes, and downloads when its copy is missing or
+  more than 24 hours old, at most once every 6 hours (also after a failure). Results go to `logs\intel-update.log`;
+  nothing pops up. Off by default.
 - **Your own list:** put `intel.local.json` (same format) next to the exe; it is merged and never overwritten.
   Example: `{"format":1,"servers":[{"ip":"203.0.113.5","port":4444,"family":"Pentest box","confidence":100}],"domains":[]}`
 - **Limits:** the list only knows servers someone has already reported, and many C2 servers live for hours.
