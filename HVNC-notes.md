@@ -70,7 +70,7 @@ which also cites MITRE ATT&CK and Elastic Security Labs. The notes below are par
 | Hidden browser window | Main browser process started with `--headless` | Orange |
 | mstsc.exe outside System32 | Also any Windows system file name running outside C:\Windows | Red |
 | Unsigned program in a user folder | Program is not signed (and not a Store app or trusted by you) and runs from AppData / Temp / Downloads / Desktop / ProgramData / Public | Orange |
-| Tampered or stolen-certificate program | Signature is broken (file changed after signing) or the signing certificate is revoked (checked against the local revocation cache, no network) | Red |
+| Tampered or stolen-certificate program | Signature is broken (file changed after signing) or the signing certificate is revoked or distrusted by Windows (for a signature that is not valid, the signer's certificate is checked against the local revocation cache and Windows' list of distrusted certificates; never online, so a revocation Windows has not cached yet is not seen) | Red |
 | Explaining green | Valid signature, a Microsoft Store package, a file you marked as trusted (hash must still match), or AntiHVNC.exe itself (exe only - its own code mentions CreateDesktop) | Green |
 | HVNC DLL injected into the browser | Unsigned DLLs from user folders loaded into browsers / Explorer (checked every ~30 s) | Red |
 | C2 on port 443 | Every connection on 443 / 8443 with its program, signer and host | Colour of the program |
@@ -173,5 +173,5 @@ Differences from the PowerShell version:
 
 - Signatures are checked with the Windows `WinVerifyTrust` API, including catalog-signed Windows files, and never go online.
 - Program paths and command lines are read directly with `PROCESS_QUERY_LIMITED_INFORMATION` instead of WMI.
-- It also flags a **revoked** signing certificate as red.
+- It has the threat-data checks (known C2 servers, malware files, bad drivers).
 - It recognises its own exe, because its code naturally mentions CreateDesktop / SetThreadDesktop.

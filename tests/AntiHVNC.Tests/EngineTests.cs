@@ -181,6 +181,25 @@ namespace AntiHvnc.Tests
         }
 
         [Fact]
+        public void ValidlySignedFileIsNotReportedAsRevoked()
+        {
+            // the test host carries an embedded Microsoft signature
+            var host = Process.GetCurrentProcess().MainModule.FileName;
+            Assert.False(Native.SignerRevokedOffline(host));
+            Assert.NotEqual("Revoked", Native.VerifySignature(host).Status);
+        }
+
+        [Fact]
+        public void RevocationCheckIsQuietForUnsignedAndMissingFiles()
+        {
+            var file = Path.Combine(Path.GetTempPath(), "antihvnc-unsigned-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.WriteAllBytes(file, new byte[] { (byte)'M', (byte)'Z', 0, 0 });
+            try { Assert.False(Native.SignerRevokedOffline(file)); }
+            finally { File.Delete(file); }
+            Assert.False(Native.SignerRevokedOffline(Path.Combine(Path.GetTempPath(), "does-not-exist-" + Guid.NewGuid().ToString("N") + ".exe")));
+        }
+
+        [Fact]
         public void ScanFindsDesktopApisInTheMonitorItself()
         {
             var exe = typeof(Engine).Assembly.Location;

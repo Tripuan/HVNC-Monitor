@@ -294,7 +294,7 @@ namespace AntiHvnc
         // =====================================================================
         public sealed class SigResult
         {
-            public string Status;   // Valid, NotSigned, HashMismatch, NotTrusted, Unreadable
+            public string Status;   // Valid, NotSigned, HashMismatch, Revoked, NotTrusted, Unreadable
             public string Signer;
         }
 
@@ -392,6 +392,7 @@ namespace AntiHvnc
         private const int TRUST_E_PROVIDER_UNKNOWN = unchecked((int)0x800B0001);
         private const int TRUST_E_BAD_DIGEST = unchecked((int)0x80096010);
         private const int CERT_E_REVOKED = unchecked((int)0x800B010C);
+        private const int TRUST_E_EXPLICIT_DISTRUST = unchecked((int)0x800B0111);
 
         public static SigResult VerifySignature(string path)
         {
@@ -401,18 +402,49 @@ namespace AntiHvnc
                 int r = VerifyFile(path, out string signer);
                 if (r == 0) return new SigResult { Status = "Valid", Signer = signer };
                 if (r == TRUST_E_BAD_DIGEST) return new SigResult { Status = "HashMismatch", Signer = signer };
-                if (r == CERT_E_REVOKED) return new SigResult { Status = "Revoked", Signer = signer };
+                if (r == CERT_E_REVOKED || r == TRUST_E_EXPLICIT_DISTRUST) return new SigResult { Status = "Revoked", Signer = signer };
                 if (r == TRUST_E_NOSIGNATURE || r == TRUST_E_SUBJECT_FORM_UNKNOWN || r == TRUST_E_PROVIDER_UNKNOWN)
                 {
                     int c = VerifyCatalog(path, out string catSigner);
                     if (c == 0) return new SigResult { Status = "Valid", Signer = catSigner };
                     return new SigResult { Status = "NotSigned" };
                 }
+                // WinVerifyTrust runs without revocation checks (it must never go online), so a revoked certificate
+                // shows up here only as "not trusted". Look at the local revocation cache and Windows' list of
+                // distrusted certificates instead - the same offline check the PowerShell engine does.
+                if (SignerRevokedOffline(path)) return new SigResult { Status = "Revoked", Signer = signer };
                 return new SigResult { Status = "NotTrusted", Signer = signer };
             }
             catch (Exception)
             {
                 return new SigResult { Status = "Unreadable" };
+            }
+        }
+
+        /// <summary>
+        /// True if the certificate that signed <paramref name="path"/> (embedded Authenticode signature) is marked
+        /// revoked in the local revocation cache, or explicitly distrusted by Windows. Never goes online
+        /// (<see cref="X509RevocationMode.Offline"/>). False when there is no embedded signature or anything fails.
+        /// </summary>
+        internal static bool SignerRevokedOffline(string path)
+        {
+            try
+            {
+                using (var raw = X509Certificate.CreateFromSignedFile(path))
+                using (var cert = new X509Certificate2(raw))
+                using (var chain = new X509Chain())
+                {
+                    chain.ChainPolicy.RevocationMode = X509RevocationMode.Offline;
+                    chain.ChainPolicy.RevocationFlag = X509RevocationFlag.EntireChain;
+                    chain.Build(cert);
+                    foreach (var st in chain.ChainStatus)
+                        if ((st.Status & (X509ChainStatusFlags.Revoked | X509ChainStatusFlags.ExplicitDistrust)) != 0) return true;
+                    return false;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 

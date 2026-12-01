@@ -481,16 +481,19 @@ function Get-HvncSignature([string]$Path) {
             else { $e.Signer = $subj }
 
             # Get-AuthenticodeSignature reports a revoked certificate only as NotTrusted / UnknownError with a
-            # localized message. Check the chain against the local revocation cache instead (no network, like the
-            # exe's WinVerifyTrust call) and report 'Revoked' explicitly.
-            if ($e.Status -ne 'Valid') {
+            # localized message. Check the chain against the local revocation cache and Windows' list of distrusted
+            # certificates instead (no network) and report 'Revoked' explicitly - the same check as
+            # Native.SignerRevokedOffline in the exe. A broken signature (HashMismatch) is reported as such first.
+            if ($e.Status -ne 'Valid' -and $e.Status -ne 'HashMismatch') {
                 $chain = New-Object System.Security.Cryptography.X509Certificates.X509Chain
                 try {
                     $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::Offline
                     $chain.ChainPolicy.RevocationFlag = [System.Security.Cryptography.X509Certificates.X509RevocationFlag]::EntireChain
                     [void]$chain.Build($s.SignerCertificate)
                     foreach ($cs in $chain.ChainStatus) {
-                        if ($cs.Status -band [System.Security.Cryptography.X509Certificates.X509ChainStatusFlags]::Revoked) { $e.Status = 'Revoked'; break }
+                        $bad = [System.Security.Cryptography.X509Certificates.X509ChainStatusFlags]::Revoked -bor
+                               [System.Security.Cryptography.X509Certificates.X509ChainStatusFlags]::ExplicitDistrust
+                        if ($cs.Status -band $bad) { $e.Status = 'Revoked'; break }
                     }
                 } catch {}
                 finally { $chain.Reset() }
