@@ -11,6 +11,7 @@ TestResults/
 # local data written by the monitor
 logs/
 trusted.json
+settings.json
 intel.json
 intel.json.sha256
 intel.json.download

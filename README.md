@@ -140,6 +140,10 @@ and is kept as a fallback.
    and check the SHA256 if you like: `Get-FileHash AntiHVNC.exe`.
 2. Double-click it. It asks for Administrator so it can check every program; it still works if you say no.
 3. Green banner = nothing found. Click a red or orange row to see why it was flagged.
+4. **Keep it running.** Closing the window leaves the monitor in the notification area (tray). Its icon shows the
+   current colour, and a Windows notification pops up for every new red finding. In **Settings**, turn on
+   **Start with Windows** to start it in the tray each time you sign in. This creates a Task Scheduler task named
+   "HVNC Monitor"; turning the setting off removes the task. Use **Exit** in the tray menu to stop monitoring.
 
 Command-line options:
 
@@ -149,6 +153,7 @@ Command-line options:
 | `--interval N` | Seconds between scans (1–60, default 3) |
 | `--report file.csv` | One scan without a window. Writes the CSV and `file.csv.summary.txt`. Exit code 0 = green, 1 = orange, 2 = red |
 | `--update-intel` | Download the latest threat data and exit (or, with `--report`, update first, then scan) |
+| `--background` | Start hidden in the tray (used by Start with Windows) |
 
 The release is not code-signed yet, so Windows SmartScreen may warn the first time you run it.
 

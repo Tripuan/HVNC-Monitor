@@ -33,15 +33,16 @@ Only Windows PowerShell 5.1 is installed locally (no `pwsh`).
 
 - **Target .NET Framework 4.8, no NuGet packages in the app.** The exe must run on a clean Windows 10/11 PC.
   Framework `<Reference>`s are fine; the test project may use packages.
-- **Read-only and offline by default.** No network calls and no system changes, except user-initiated buttons
-  (End process, VirusTotal lookup in the browser, trust list, Update threat data). Network code lives only in `ThreatIntel.cs`.
+- **Read-only and offline by default.** No network calls and no system changes, except user-initiated actions
+  (End process, VirusTotal lookup in the browser, trust list, Update threat data, the Start with Windows scheduled task
+  in Settings). Network code lives only in `ThreatIntel.cs`; the scheduled task only in `StartupTask.cs`.
 - **P/Invoke:** `W` (Unicode) functions, `SafeHandle` for handles, check every return value.
 - **Colours:** Red only for strong HVNC signs; Orange for "unusual, check it"; Green / Gray for explanations.
   Every reason is a plain-words sentence the user can understand.
 - **Keep both engines in step.** A changed or new check updates `Engine.cs`, `HvncEngine.ps1` (unless exe-only),
   a test in `tests/AntiHVNC.Tests`, and the mapping table in `HVNC-notes.md`. Use `/new-detection` for this.
 - Changes to `Engine.cs` or `Native.cs` need tests.
-- Don't edit generated or local files: `AntiHVNC.exe`, `intel.json*`, `trusted.json`, `logs/`, `bin/`, `obj/`
+- Don't edit generated or local files: `AntiHVNC.exe`, `intel.json*`, `trusted.json`, `settings.json`, `logs/`, `bin/`, `obj/`
   (a PreToolUse hook blocks this).
 
 ## Git

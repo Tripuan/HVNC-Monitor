@@ -229,6 +229,7 @@
           <Button x:Name="BtnIntel" Style="{StaticResource BannerButton}" Content="Update threat data"/>
           <Button x:Name="BtnExport" Style="{StaticResource BannerButton}" Content="Export report"/>
           <Button x:Name="BtnLogs" Style="{StaticResource BannerButton}" Content="Logs"/>
+          <Button x:Name="BtnSettings" Style="{StaticResource BannerButton}" Content="Settings"/>
         </StackPanel>
       </Grid>
     </Border>

@@ -50,7 +50,8 @@ To see red alerts without malware: start the monitor, then run `tests\Run red-th
   Don't add NuGet dependencies to the app.
 - P/Invoke: use the `W` (Unicode) functions, `SafeHandle` for handles, and check every return value.
 - The monitor must stay **read-only and offline** by default: no network calls, no changes to the system,
-  except the user-initiated buttons (End process, VirusTotal lookup in the browser, trust list, Update threat data).
+  except the user-initiated actions (End process, VirusTotal lookup in the browser, trust list, Update threat data,
+  and the Start with Windows scheduled task, which is created and removed only from Settings).
   All network code lives in `src/AntiHVNC/ThreatIntel.cs`.
 - A new detection should explain itself in plain words in the row's reason text, and choose its colour
   carefully: **Red** only for strong HVNC signs, **Orange** for "unusual, check it".
