@@ -115,7 +115,11 @@ namespace AntiHvnc
             SetSelected(null);
             _settings = AppSettings.Load(_engine.BaseDir);
             _intervalSeconds = _opt.IntervalSet ? _opt.Interval : _settings.IntervalClamped;
-            if (string.IsNullOrEmpty(_opt.Screenshot)) CreateTray();
+            if (string.IsNullOrEmpty(_opt.Screenshot))
+            {
+                CreateTray();
+                StartAutoUpdateChecks();
+            }
 
             // the scanner runs whether or not the window is shown (Start with Windows starts hidden in the tray)
             Dispatcher.BeginInvoke(new Action(StartScanner));
@@ -231,6 +235,7 @@ namespace AntiHvnc
             if (!_opt.IntervalSet) _intervalSeconds = _settings.IntervalClamped;
             if (saved) StatusText.Text = "Settings saved.";
             if (saved || dlg.TrustChanged) RequestScan();   // new interval / trust list take effect now
+            if (saved && _autoIntelTimer != null) _ = AutoUpdateThreatDataIfDue();   // just turned on: don't wait for the timer
         }
 
         /// <summary>One Windows notification per scan for findings that newly became red (or orange, if enabled).</summary>
@@ -443,18 +448,57 @@ namespace AntiHvnc
             }
         }
 
+        // ------------------------------------------------------------------ automatic threat-data update (opt-in)
+        private DispatcherTimer _autoIntelTimer;
+        private DateTime? _lastAutoIntelAttemptUtc;
+        private bool _autoIntelBusy;
+
+        /// <summary>First check a minute after start (the network may not be up at sign-in), then every 10 minutes.
+        /// Whether it actually downloads is decided by ThreatIntel.ShouldAutoUpdate (off unless turned on in Settings).</summary>
+        private void StartAutoUpdateChecks()
+        {
+            _autoIntelTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            _autoIntelTimer.Tick += async (s, e) =>
+            {
+                _autoIntelTimer.Interval = TimeSpan.FromMinutes(10);
+                await AutoUpdateThreatDataIfDue();
+            };
+            _autoIntelTimer.Start();
+            Closed += (s, e) => _autoIntelTimer.Stop();
+        }
+
+        private async System.Threading.Tasks.Task AutoUpdateThreatDataIfDue()
+        {
+            var now = DateTime.UtcNow;
+            if (_intelBusy || _autoIntelBusy ||
+                !ThreatIntel.ShouldAutoUpdate(now, _settings.AutoUpdateThreatData, _engine.Intel.Generated, _lastAutoIntelAttemptUtc))
+                return;
+            _lastAutoIntelAttemptUtc = now;
+            _autoIntelBusy = true;
+            try
+            {
+                var r = await ThreatIntel.DownloadAsync(_engine.BaseDir, _opt.IntelUrl);
+                ThreatIntel.LogUpdate(_engine.LogDir, "automatic: " + r.Message);
+                if (r.Ok) RequestScan();   // quiet either way: the status bar shows the data age
+            }
+            catch (Exception ex) { ThreatIntel.LogUpdate(_engine.LogDir, "automatic: failed - " + ex.Message); }
+            finally { _autoIntelBusy = false; }
+        }
+
         // ------------------------------------------------------------------ buttons
         private bool _intelBusy;
 
         private async System.Threading.Tasks.Task UpdateThreatData()
         {
             if (_intelBusy) return;
+            if (_autoIntelBusy) { StatusText.Text = "The threat data is being updated automatically right now - try again in a moment."; return; }
             _intelBusy = true;
             BtnIntel.IsEnabled = false;
             StatusText.Text = "Downloading threat data (can take up to a minute if GitHub is refreshing it)...";
             try
             {
-                var r = await ThreatIntel.DownloadAsync(_engine.BaseDir);
+                var r = await ThreatIntel.DownloadAsync(_engine.BaseDir, _opt.IntelUrl);
+                ThreatIntel.LogUpdate(_engine.LogDir, "manual: " + r.Message);
                 StatusText.Text = r.Message;
                 if (r.Ok) RequestScan();
                 else Message(r.Message + "\n\nThe monitor keeps working with the data it already has.");

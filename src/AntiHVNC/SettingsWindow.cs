@@ -13,7 +13,7 @@ namespace AntiHvnc
         private readonly Engine _engine;
         private readonly string _baseDir, _exePath;
         private readonly bool _isAdmin;
-        private readonly CheckBox _start, _red, _orange, _tray;
+        private readonly CheckBox _start, _red, _orange, _tray, _autoIntel;
         private readonly TextBlock _startNote;
         private readonly bool _startWas;
         private readonly ComboBox _interval;
@@ -91,12 +91,18 @@ namespace AntiHvnc
             panel.Children.Add(_red);
             panel.Children.Add(_orange);
 
+            panel.Children.Add(Heading("Threat data"));
+            _autoIntel = Check("Update the threat data automatically once a day", settings.AutoUpdateThreatData);
+            panel.Children.Add(_autoIntel);
+            panel.Children.Add(Note("Downloads one public file from this project's GitHub page (about 4 MB) when your copy is more than a day old. " +
+                                    "Nothing about this PC is sent. Off: the monitor never goes online by itself; use Update threat data instead."));
+
             panel.Children.Add(Heading("Trusted programs"));
             panel.Children.Add(Note("Unsigned programs you marked as trusted (\"Trust this program\"). They show green only while the file is unchanged. " +
                                     "Removing one makes it show its normal colour again. Red findings are always shown, trusted or not.", null, 0));
             _trusted = new ListBox
             {
-                Height = 150, Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1B, 0x22)), Foreground = Fg,
+                Height = 120, Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1B, 0x22)), Foreground = Fg,
                 BorderBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x36, 0x3D)), Margin = new Thickness(0, 4, 0, 6)
             };
             ScrollViewer.SetHorizontalScrollBarVisibility(_trusted, ScrollBarVisibility.Disabled);
@@ -181,12 +187,17 @@ namespace AntiHvnc
 
         private void Save()
         {
-            _settings.KeepRunningInTray = _tray.IsChecked == true;
-            _settings.NotifyRed = _red.IsChecked == true;
-            _settings.NotifyOrange = _orange.IsChecked == true;
-            if (_interval.IsEnabled && _interval.SelectedItem is ComboBoxItem sel) _settings.ScanIntervalSeconds = (int)sel.Tag;
-            try { _settings.Save(_baseDir); }
+            // work on a copy: the running monitor only takes the new values once they are safely stored
+            // (one of them, automatic update, allows network access)
+            var updated = _settings.Clone();
+            updated.KeepRunningInTray = _tray.IsChecked == true;
+            updated.NotifyRed = _red.IsChecked == true;
+            updated.NotifyOrange = _orange.IsChecked == true;
+            updated.AutoUpdateThreatData = _autoIntel.IsChecked == true;
+            if (_interval.IsEnabled && _interval.SelectedItem is ComboBoxItem sel) updated.ScanIntervalSeconds = (int)sel.Tag;
+            try { updated.Save(_baseDir); }
             catch (Exception ex) { MessageBox.Show(this, "Could not save the settings:\n" + ex.Message, Title); return; }
+            _settings.CopyFrom(updated);
 
             if (_isAdmin)
             {
