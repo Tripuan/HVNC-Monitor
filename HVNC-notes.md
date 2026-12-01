@@ -1,0 +1,136 @@
+# HVNC: key points and how this tool uses them
+
+Source: Brandefense Odin Research, "What is HVNC?" (https://brandefense.io/odin-research/what-is/hvnc/),
+which also cites MITRE ATT&CK and Elastic Security Labs. The notes below are paraphrased. Items marked
+**[IMPORTANT]** are the facts the detector is built on.
+
+## 1. What HVNC is
+
+- **[IMPORTANT]** HVNC (Hidden Virtual Network Computing) makes a **second, invisible Windows desktop** on
+  the victim PC. It runs programs there, mostly the browser, and streams that desktop to the attacker.
+  The victim sees nothing on their screen.
+- MITRE ATT&CK: **T1564.003 Hidden Window** (under T1564 Hide Artifacts). It is a technique, not
+  a single malware family.
+- **[IMPORTANT]** It is usually a module inside a larger malware family. Named families: **TrickBot,
+  WarzoneRAT, LOBSHOT, PureRAT (PureHVNC), VenomRAT** (an HVNC fork), **GlassWorm**, ShadowHVNC.
+
+## 2. How it works
+
+1. **[IMPORTANT]** The malware calls **`CreateDesktop`**, then **`SetThreadDesktop`** to move its thread onto
+   the new desktop. Elastic documented exactly this pair in LOBSHOT.
+2. **[IMPORTANT]** Per MITRE, the hidden desktop gets **its own `explorer.exe`**, and programs started there
+   are invisible on the real desktop.
+3. **[IMPORTANT]** The attacker starts a **browser** there, using either a **cloned copy of your browser
+   profile** or, with a newer plugin, **your real profile**. Since Chrome, Edge and Brave version 127, a
+   cloned profile can't decrypt cookies, so attackers moved to using the real profile.
+4. Everything comes from **your PC, your IP address and your logged-in sessions**, so the bank's
+   "new device / new location" checks don't trigger. Cookies are never moved.
+5. A related cookie-theft method relaunches the browser with a **remote-debugging port** opened by a script.
+6. HVNC DLLs also referenced **Windows UI Automation**, which lets them control windows without a visible user.
+
+## 3. Network
+
+- **[IMPORTANT]** **Port 443**: all 8 ShadowHVNC servers counted by Odin used port 443, so the traffic
+  looks like normal HTTPS.
+- **[IMPORTANT]** **Ports 56001-56003**: 44 of 61 PureRAT / PureHVNC servers used these sequential ports.
+- Staging: a server held five HVNC DLL builds of about 59-83 KB, alongside XWorm, XenoRAT and Remcos kits.
+- How it gets in: HVNC needs a foothold first. It arrives through loaders, malicious ads leading to
+  fake download sites (LOBSHOT), and lure documents (fake tax forms).
+
+## 4. Detection advice from the article
+
+- **[IMPORTANT]** Connect `CreateDesktop` / `SetThreadDesktop` calls to unusual process trees.
+- **[IMPORTANT]** Alert when an **unsigned** program creates a desktop and then starts a browser.
+- **[IMPORTANT]** Flag **browser or `explorer.exe` started by unusual parents** (an unknown DLL host or a script).
+- **[IMPORTANT]** Flag a **second copy of the user's browser on the same profile** while the user is active.
+- Flag **`mstsc.exe` running outside System32**.
+- Treat an unexpected hidden desktop or remote-control session as a high-priority incident.
+
+## 5. Protection advice from the article
+
+- Keep browsers updated: newer cookie protection forces attackers into noisier methods.
+- Use phishing-resistant MFA, plus extra confirmation for payments.
+- Download software only from official sites. LOBSHOT spread through Google Ads that led to fake download pages.
+- Limit who can install software.
+
+---
+
+## How each point maps to the tool
+
+| Article point | Check in `HvncEngine.ps1` | Colour |
+|---|---|---|
+| CreateDesktop creates a hidden desktop | Lists all desktops in your session; anything but Default / Winlogon / Disconnect / Screen-saver | Red |
+| SetThreadDesktop plus programs on it | Lists the programs that have windows on each hidden desktop | Red |
+| Unsigned program that creates desktops | Scans each program file for CreateDesktop / SetThreadDesktop (imports and text) and checks its signature | Red if unsigned, note only if signed |
+| Explorer on the hidden desktop | Extra `explorer.exe` instance (normal helper instances are ignored) | Orange (Red if on a hidden desktop) |
+| Browser / Explorer started by an unusual parent | Parent is rundll32, regsvr32, mshta, wscript, cscript, powershell, msiexec, etc., or an unsigned program | Red (cmd.exe = Orange) |
+| Second browser on the same profile | Two main browser processes on one user-data folder, seen in 2 scans in a row | Red |
+| Cloned browser profile | Browser profile folder inside Temp | Orange |
+| Browser started with remote debugging | `--remote-debugging-port` / `--remote-debugging-pipe` | Red (WebView2 = Orange) |
+| mstsc.exe outside System32 | Also any Windows system file name running outside C:\Windows | Red |
+| HVNC DLL injected into the browser | Unsigned DLLs from user folders loaded into browsers / Explorer (checked every ~30 s) | Red |
+| C2 on port 443 | Every connection on 443 / 8443 with its program, signer and host | Colour of the program |
+| PureRAT / PureHVNC ports 56001-56003 | Any connection on these ports | Red |
+| RAT families listed in the article | Default ports of Remcos 2404, Quasar 4782, njRAT 5552, AsyncRAT/VenomRAT 6606/7707/8808, XWorm 7000 | Red if the program is untrusted, otherwise Orange |
+| Remote-control sessions | RDP 3389, VNC 5800/5900-5903, TeamViewer 5938, AnyDesk 6568/7070, RustDesk 21115-21119, Radmin 4899, WinRM 5985/5986, SSH 22 | Orange |
+
+The RAT default ports and remote-tool ports come from general knowledge, not from the article. Attackers can
+change ports, so the program and signature checks matter more than the port.
+
+---
+
+## Files
+
+| File | What it is |
+|---|---|
+| `AntiHVNC.exe` | **The program.** One file, double-click to run. Needs nothing installed (uses .NET Framework 4.8, built into Windows 10 / 11). Copy it anywhere; it keeps `logs\` and `trusted.json` next to itself. |
+| `Start Anti-HVNC Monitor.cmd` | Starts `AntiHVNC.exe` (or the PowerShell version if the exe is missing). |
+| `src\AntiHVNC\` | C# source of the exe (`Engine.cs` = the checks above, `Native.cs` = Windows API calls, `MainWindow.xaml` = the window). |
+| `build.cmd` | Rebuilds `AntiHVNC.exe` from `src\` (needs the .NET SDK). |
+| `HvncEngine.ps1`, `HvncMonitorUI.ps1`, `HvncMonitor.ps1` | The original PowerShell version (same checks). Kept as a fallback and for the console mode. |
+| `AntiHVNC.sln`, `tests\AntiHVNC.Tests\` | Solution and xUnit tests (port table, options, trusted.json, signatures, a full scan). |
+| `.github\workflows\` | GitHub Actions: `ci.yml` (build + tests + smoke scan on every push / pull request) and `release.yml` (publishes a Release on a `v*` tag). |
+
+## Development workflow (GitHub)
+
+1. Make a branch: `git switch -c feature/my-change`, change the code, run `dotnet test AntiHVNC.sln -c Release`.
+2. Push and open a pull request. **CI** builds with warnings as errors, runs the tests, runs one
+   `--report` scan, lints the PowerShell files, and attaches the built `AntiHVNC.exe` to the run.
+3. Merge into `main` when CI is green.
+4. To publish a version: `git tag v1.1.0` then `git push origin v1.1.0`. **Release** builds the exe with
+   that version number, runs the tests and creates a GitHub Release with `AntiHVNC.exe` and its SHA256.
+5. Optional code signing: add repository secrets `SIGNING_CERT_PFX` (base64 of a .pfx) and
+   `SIGNING_CERT_PASSWORD`; the release workflow then signs the exe. Without them, releases are unsigned.
+
+Dependabot proposes updates for the GitHub Actions and NuGet packages once a month.
+
+## Testing the red alerts
+
+`tests\Run red-threat test.cmd` (or `tests\Simulate-RedThreats.ps1`) imitates HVNC signs without any
+malware, for 60 seconds, then stops and deletes everything. Open the monitor first, then run it:
+
+| Scenario | What it does | Expected in the monitor |
+|---|---|---|
+| `HiddenDesktop` | Unsigned test program creates desktop `HvncSimDesktop` with a window on it | Desktop + program red, "Hidden desktops" tile = 1 |
+| `Masquerade` | Test program named `svchost.exe` runs from `%TEMP%` | Red: "Uses the name of a Windows system file … masquerading" |
+| `Mstsc` | Test program named `mstsc.exe` runs from `%TEMP%` | Red: "mstsc.exe … running outside System32" |
+| `RatPorts` | Listens on 127.0.0.1:56001 and :4782 (loopback only) | Two red Network rows (PureRAT / PureHVNC, Quasar) |
+| `BrowserDebug` | Edge with remote debugging, a Temp profile, started by PowerShell (a window opens) | `msedge.exe` red |
+
+Examples: `"Run red-threat test.cmd" HiddenDesktop,RatPorts`, or
+`powershell -ExecutionPolicy Bypass -File tests\Simulate-RedThreats.ps1 -Scenario Masquerade -Seconds 120`.
+Not simulated: a second browser on your real profile, or a DLL injected into the browser. Doing those
+safely would mean tampering with your real browser.
+
+Command-line options of `AntiHVNC.exe`:
+
+- `--no-elevate`: don't ask for Administrator.
+- `--interval N`: seconds between scans (1–60, default 3).
+- `--report file.csv`: run one scan without the window, write the CSV plus `file.csv.summary.txt`. Exit code 0 = green, 1 = orange, 2 = red.
+
+Differences from the PowerShell version:
+
+- Signatures are checked with the Windows `WinVerifyTrust` API, including catalog-signed Windows files, and never go online.
+- Program paths and command lines are read directly with `PROCESS_QUERY_LIMITED_INFORMATION` instead of WMI.
+- It also flags a **revoked** signing certificate as red.
+- It recognises its own exe, because its code naturally mentions CreateDesktop / SetThreadDesktop.

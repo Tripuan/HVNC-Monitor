@@ -1,0 +1,19 @@
+# build output
+bin/
+obj/
+TestResults/
+*.user
+.vs/
+
+# the built program in the root is produced by build.cmd / the release workflow
+/AntiHVNC.exe
+
+# local data written by the monitor
+logs/
+trusted.json
+*.csv
+*.summary.txt
+*.err.txt
+
+# Claude Code local settings
+.claude/settings.local.json

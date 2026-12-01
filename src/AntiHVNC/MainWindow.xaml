@@ -1,0 +1,389 @@
+<Window x:Class="AntiHvnc.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Anti-HVNC Monitor" Height="860" Width="1380" MinWidth="1000" MinHeight="640"
+        Background="#0D1117" Foreground="#E6EDF3" FontFamily="Segoe UI" FontSize="13"
+        WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <SolidColorBrush x:Key="PanelBg" Color="#161B22"/>
+    <SolidColorBrush x:Key="LineBr" Color="#30363D"/>
+    <SolidColorBrush x:Key="MutedBr" Color="#8B949E"/>
+
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="#21262D"/>
+      <Setter Property="Foreground" Value="#E6EDF3"/>
+      <Setter Property="BorderBrush" Value="#3D444D"/>
+      <Setter Property="Padding" Value="12,6"/>
+      <Setter Property="Margin" Value="6,0,0,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#30363D"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="BannerButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#33000000"/>
+      <Setter Property="BorderBrush" Value="#55FFFFFF"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+
+    <Style TargetType="CheckBox">
+      <Setter Property="Foreground" Value="#E6EDF3"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Margin" Value="14,0,0,0"/>
+    </Style>
+
+    <Style TargetType="TextBox">
+      <Setter Property="Background" Value="#0D1117"/>
+      <Setter Property="Foreground" Value="#E6EDF3"/>
+      <Setter Property="BorderBrush" Value="#3D444D"/>
+      <Setter Property="CaretBrush" Value="#E6EDF3"/>
+      <Setter Property="Padding" Value="6,4"/>
+    </Style>
+
+    <Style TargetType="TabControl">
+      <Setter Property="Background" Value="#161B22"/>
+      <Setter Property="BorderBrush" Value="#30363D"/>
+      <Setter Property="Padding" Value="0"/>
+    </Style>
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="#E6EDF3"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Border x:Name="bd" Padding="16,8" Margin="0,0,4,0" CornerRadius="6,6,0,0"
+                    Background="Transparent" BorderThickness="0,0,0,2" BorderBrush="Transparent">
+              <ContentPresenter ContentSource="Header" TextElement.FontWeight="SemiBold"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="#1C2128"/></Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#161B22"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#58A6FF"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType="DataGrid">
+      <Setter Property="Background" Value="#161B22"/>
+      <Setter Property="Foreground" Value="#E6EDF3"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="RowBackground" Value="Transparent"/>
+      <Setter Property="AlternatingRowBackground" Value="Transparent"/>
+      <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+      <Setter Property="HorizontalGridLinesBrush" Value="#21262D"/>
+      <Setter Property="HeadersVisibility" Value="Column"/>
+      <Setter Property="AutoGenerateColumns" Value="False"/>
+      <Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="CanUserAddRows" Value="False"/>
+      <Setter Property="CanUserResizeRows" Value="False"/>
+      <Setter Property="SelectionMode" Value="Single"/>
+      <Setter Property="SelectionUnit" Value="FullRow"/>
+      <Setter Property="EnableRowVirtualization" Value="True"/>
+    </Style>
+    <Style TargetType="DataGridColumnHeader">
+      <Setter Property="Background" Value="#0D1117"/>
+      <Setter Property="Foreground" Value="#8B949E"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="8,7"/>
+      <Setter Property="BorderBrush" Value="#30363D"/>
+      <Setter Property="BorderThickness" Value="0,0,1,1"/>
+    </Style>
+    <Style TargetType="DataGridCell">
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="8,6"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="DataGridCell">
+            <Border Padding="{TemplateBinding Padding}" Background="Transparent">
+              <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="White"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style TargetType="DataGridRow">
+      <Setter Property="Background" Value="Transparent"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Level}" Value="Red"><Setter Property="Background" Value="#3D1418"/></DataTrigger>
+        <DataTrigger Binding="{Binding Level}" Value="Orange"><Setter Property="Background" Value="#33240D"/></DataTrigger>
+        <DataTrigger Binding="{Binding Level}" Value="Green"><Setter Property="Background" Value="#0F1F16"/></DataTrigger>
+        <DataTrigger Binding="{Binding Level}" Value="Gray"><Setter Property="Background" Value="#181C22"/></DataTrigger>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#1F2A37"/></Trigger>
+        <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#1F3A5F"/></Trigger>
+      </Style.Triggers>
+    </Style>
+
+    <DataTemplate x:Key="LevelPill">
+      <Border CornerRadius="10" Padding="9,2" HorizontalAlignment="Left">
+        <Border.Style>
+          <Style TargetType="Border">
+            <Setter Property="Background" Value="#6E7681"/>
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding Level}" Value="Red"><Setter Property="Background" Value="#DA3633"/></DataTrigger>
+              <DataTrigger Binding="{Binding Level}" Value="Orange"><Setter Property="Background" Value="#C2700C"/></DataTrigger>
+              <DataTrigger Binding="{Binding Level}" Value="Green"><Setter Property="Background" Value="#238636"/></DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Border.Style>
+        <TextBlock Text="{Binding LevelText}" Foreground="White" FontSize="11" FontWeight="Bold"/>
+      </Border>
+    </DataTemplate>
+
+    <Style x:Key="Tile" TargetType="Border">
+      <Setter Property="Background" Value="#161B22"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="16,12"/>
+      <Setter Property="Margin" Value="0,0,10,0"/>
+      <Setter Property="BorderThickness" Value="0,4,0,0"/>
+      <Setter Property="BorderBrush" Value="#30363D"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="ToolTip" Value="Click to show only these. Click again to show everything."/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#1C2430"/></Trigger>
+        <Trigger Property="Tag" Value="on"><Setter Property="Background" Value="#1F3A5F"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="TileNum" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="30"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Text" Value="-"/>
+    </Style>
+    <Style x:Key="TileLabel" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#E6EDF3"/>
+    </Style>
+    <Style x:Key="TileSub" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="Foreground" Value="#8B949E"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Margin" Value="0,3,0,0"/>
+    </Style>
+    <Style x:Key="LegendDot" TargetType="Ellipse">
+      <Setter Property="Width" Value="10"/><Setter Property="Height" Value="10"/>
+      <Setter Property="Margin" Value="14,0,6,0"/><Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="H2" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Margin" Value="0,16,0,6"/>
+    </Style>
+    <Style x:Key="Para" TargetType="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Foreground" Value="#C9D1D9"/>
+      <Setter Property="Margin" Value="0,0,0,6"/><Setter Property="LineHeight" Value="19"/>
+    </Style>
+  </Window.Resources>
+
+  <Grid Margin="16">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <!-- Health banner -->
+    <Border Grid.Row="0" CornerRadius="12" Padding="22,16">
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+          <GradientStop x:Name="G1" Color="#1F2937" Offset="0"/>
+          <GradientStop x:Name="G2" Color="#374151" Offset="1"/>
+        </LinearGradientBrush>
+      </Border.Background>
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Border Width="58" Height="58" CornerRadius="29" Background="#33FFFFFF" Margin="0,0,18,0" VerticalAlignment="Center">
+          <TextBlock x:Name="HealthIcon" Text="..." FontSize="28" FontWeight="Bold" Foreground="White"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+          <TextBlock x:Name="HealthTitle" Text="Scanning your PC..." FontSize="24" FontWeight="Bold" Foreground="White"/>
+          <TextBlock x:Name="HealthSub" Foreground="#F0F6FC" Opacity="0.92" TextWrapping="Wrap" Margin="0,4,0,0"
+                     Text="The first scan checks every running program and can take up to a minute."/>
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button x:Name="BtnAdmin" Style="{StaticResource BannerButton}" Content="Restart as Administrator"
+                  ToolTip="Administrator rights let the monitor check system and elevated programs too."/>
+          <Button x:Name="BtnScan" Style="{StaticResource BannerButton}" Content="Scan now"/>
+          <Button x:Name="BtnPause" Style="{StaticResource BannerButton}" Content="Pause"/>
+          <Button x:Name="BtnExport" Style="{StaticResource BannerButton}" Content="Export report"/>
+          <Button x:Name="BtnLogs" Style="{StaticResource BannerButton}" Content="Logs"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Tiles -->
+    <UniformGrid Grid.Row="1" Columns="6" Margin="0,14,-10,0">
+      <Border x:Name="T1" Style="{StaticResource Tile}"><StackPanel>
+        <TextBlock x:Name="T1N" Style="{StaticResource TileNum}"/>
+        <TextBlock Style="{StaticResource TileLabel}" Text="Hidden desktops"/>
+        <TextBlock x:Name="T1S" Style="{StaticResource TileSub}" Text="CreateDesktop / SetThreadDesktop"/></StackPanel></Border>
+      <Border x:Name="T2" Style="{StaticResource Tile}"><StackPanel>
+        <TextBlock x:Name="T2N" Style="{StaticResource TileNum}"/>
+        <TextBlock Style="{StaticResource TileLabel}" Text="Suspicious"/>
+        <TextBlock x:Name="T2S" Style="{StaticResource TileSub}" Text="HVNC / RAT behaviour"/></StackPanel></Border>
+      <Border x:Name="T3" Style="{StaticResource Tile}"><StackPanel>
+        <TextBlock x:Name="T3N" Style="{StaticResource TileNum}"/>
+        <TextBlock Style="{StaticResource TileLabel}" Text="Unknown programs"/>
+        <TextBlock x:Name="T3S" Style="{StaticResource TileSub}" Text="unsigned / not recognised"/></StackPanel></Border>
+      <Border x:Name="T4" Style="{StaticResource Tile}"><StackPanel>
+        <TextBlock x:Name="T4N" Style="{StaticResource TileNum}"/>
+        <TextBlock Style="{StaticResource TileLabel}" Text="Port 443 connections"/>
+        <TextBlock x:Name="T4S" Style="{StaticResource TileSub}" Text="HTTPS in / out"/></StackPanel></Border>
+      <Border x:Name="T5" Style="{StaticResource Tile}"><StackPanel>
+        <TextBlock x:Name="T5N" Style="{StaticResource TileNum}"/>
+        <TextBlock Style="{StaticResource TileLabel}" Text="Remote-access ports"/>
+        <TextBlock x:Name="T5S" Style="{StaticResource TileSub}" Text="RDP, VNC, AnyDesk, RAT ports"/></StackPanel></Border>
+      <Border x:Name="T6" Style="{StaticResource Tile}"><StackPanel>
+        <TextBlock x:Name="T6N" Style="{StaticResource TileNum}"/>
+        <TextBlock Style="{StaticResource TileLabel}" Text="Not verified"/>
+        <TextBlock x:Name="T6S" Style="{StaticResource TileSub}" Text="need Administrator"/></StackPanel></Border>
+    </UniformGrid>
+
+    <!-- Toolbar -->
+    <DockPanel Grid.Row="2" Margin="0,14,0,8" LastChildFill="False">
+      <TextBlock Text="Search" VerticalAlignment="Center" Foreground="#8B949E" Margin="0,0,8,0"/>
+      <TextBox x:Name="SearchBox" Width="260" ToolTip="Filter by program, PID, address, host, signer or reason"/>
+      <CheckBox x:Name="OnlyProblems" Content="Hide trusted (green)"/>
+      <Border x:Name="FilterChip" Visibility="Collapsed" Margin="14,0,0,0" Padding="10,3,4,3" CornerRadius="12"
+              Background="#1F3A5F" BorderBrush="#58A6FF" BorderThickness="1" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock x:Name="FilterChipText" VerticalAlignment="Center" Foreground="White" FontWeight="SemiBold"/>
+          <Button x:Name="BtnClearFilter" Content="Show all" Padding="8,1" Margin="10,0,0,0" FontSize="12"
+                  ToolTip="Remove the tile filter"/>
+        </StackPanel>
+      </Border>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Ellipse Style="{StaticResource LegendDot}" Fill="#238636"/><TextBlock Text="Trusted" Foreground="#8B949E"/>
+        <Ellipse Style="{StaticResource LegendDot}" Fill="#C2700C"/><TextBlock Text="Unknown / untrusted" Foreground="#8B949E"/>
+        <Ellipse Style="{StaticResource LegendDot}" Fill="#DA3633"/><TextBlock Text="Suspicious" Foreground="#8B949E"/>
+        <Ellipse Style="{StaticResource LegendDot}" Fill="#6E7681"/><TextBlock Text="Not verified" Foreground="#8B949E"/>
+      </StackPanel>
+    </DockPanel>
+
+    <!-- Main area -->
+    <Grid Grid.Row="3">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="380"/>
+      </Grid.ColumnDefinitions>
+
+      <TabControl x:Name="Tabs" Grid.Column="0">
+        <TabItem x:Name="TabNet" Header="Network (443 &amp; remote access)">
+          <DataGrid x:Name="GridNet">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="Status" CellTemplate="{StaticResource LevelPill}" SortMemberPath="LevelRank" Width="112" MinWidth="112"/>
+              <DataGridTextColumn Header="Program" Binding="{Binding Process}" Width="140" MinWidth="110"/>
+              <DataGridTextColumn Header="PID" Binding="{Binding PidText}" SortMemberPath="Pid" Width="62" MinWidth="62"/>
+              <DataGridTextColumn Header="Direction" Binding="{Binding Direction}" Width="84" MinWidth="84"/>
+              <DataGridTextColumn Header="Port / service" Binding="{Binding ServiceText}" SortMemberPath="Port" Width="120" MinWidth="100"/>
+              <DataGridTextColumn Header="Remote address" Binding="{Binding Remote}" Width="160" MinWidth="130"/>
+              <DataGridTextColumn Header="#" Binding="{Binding CountText}" SortMemberPath="Count" Width="46" MinWidth="46"/>
+              <DataGridTextColumn Header="Remote host" Binding="{Binding RemoteHost}" Width="130" MinWidth="90"/>
+              <DataGridTextColumn Header="Signed by" Binding="{Binding Signer}" Width="130" MinWidth="90"/>
+              <DataGridTextColumn Header="Why this colour" Binding="{Binding Summary}" Width="320" MinWidth="200"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </TabItem>
+        <TabItem x:Name="TabProc" Header="Programs">
+          <DataGrid x:Name="GridProc">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="Status" CellTemplate="{StaticResource LevelPill}" SortMemberPath="LevelRank" Width="112" MinWidth="112"/>
+              <DataGridTextColumn Header="Program" Binding="{Binding Process}" Width="170" MinWidth="120"/>
+              <DataGridTextColumn Header="PID" Binding="{Binding PidText}" SortMemberPath="Pid" Width="62" MinWidth="62"/>
+              <DataGridTextColumn Header="Started by" Binding="{Binding Parent}" Width="160" MinWidth="110"/>
+              <DataGridTextColumn Header="Signed by" Binding="{Binding Signer}" Width="150" MinWidth="100"/>
+              <DataGridTextColumn Header="Why this colour" Binding="{Binding Summary}" Width="360" MinWidth="200"/>
+              <DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="400" MinWidth="150"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </TabItem>
+        <TabItem x:Name="TabDesk" Header="Desktops">
+          <DataGrid x:Name="GridDesk">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="Status" CellTemplate="{StaticResource LevelPill}" SortMemberPath="LevelRank" Width="112"/>
+              <DataGridTextColumn Header="Desktop" Binding="{Binding Process}" Width="200"/>
+              <DataGridTextColumn Header="What it means" Binding="{Binding Summary}" Width="*"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </TabItem>
+        <TabItem x:Name="TabEvents" Header="Alerts timeline">
+          <DataGrid x:Name="GridEvents">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Time" Binding="{Binding TimeText}" Width="80"/>
+              <DataGridTemplateColumn Header="Level" CellTemplate="{StaticResource LevelPill}" Width="112"/>
+              <DataGridTextColumn Header="What happened" Binding="{Binding Message}" Width="*"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </TabItem>
+        <TabItem Header="Guide">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="22,6,22,18">
+            <StackPanel MaxWidth="900" HorizontalAlignment="Left">
+              <TextBlock Style="{StaticResource H2}" Text="What the colours mean"/>
+              <TextBlock Style="{StaticResource Para}"><Run Foreground="#3FB950" FontWeight="Bold" Text="TRUSTED (green)"/><Run Text=" - the program has a valid digital signature (or is a Store app, or you marked it trusted) and nothing unusual was seen."/></TextBlock>
+              <TextBlock Style="{StaticResource Para}"><Run Foreground="#E3A33B" FontWeight="Bold" Text="UNKNOWN (orange)"/><Run Text=" - not proof of malware: an unsigned program, a remote-access tool or port in use, an extra Explorer, a browser started from a command prompt. Check whether you recognise it. If you do, select it and press 'Trust this program'."/></TextBlock>
+              <TextBlock Style="{StaticResource Para}"><Run Foreground="#F85149" FontWeight="Bold" Text="SUSPICIOUS (red)"/><Run Text=" - matches HVNC or RAT behaviour: a hidden desktop, a program with windows on it, an unsigned program able to create desktops, a browser started by a script host or with remote debugging, a second browser on your profile, a Windows file name in the wrong folder, an injected unsigned DLL, or a known RAT / PureHVNC port."/></TextBlock>
+              <TextBlock Style="{StaticResource Para}"><Run Foreground="#8B949E" FontWeight="Bold" Text="UNVERIFIED (gray)"/><Run Text=" - the program file could not be read, usually a system or elevated process. Restart as Administrator to check these."/></TextBlock>
+
+              <TextBlock Style="{StaticResource H2}" Text="If you see RED"/>
+              <TextBlock Style="{StaticResource Para}" Text="1. Disconnect the PC from the internet (unplug the cable / turn off Wi-Fi)."/>
+              <TextBlock Style="{StaticResource Para}" Text="2. Select the red row and press 'Export report' so you keep the evidence; 'Check on VirusTotal' shows what antivirus engines think of the file."/>
+              <TextBlock Style="{StaticResource Para}" Text="3. From a DIFFERENT, clean device change your passwords - banking and e-mail first - and sign out of all sessions. HVNC is used to act inside your already-logged-in browser."/>
+              <TextBlock Style="{StaticResource Para}" Text="4. Run Microsoft Defender Offline scan (Windows Security > Virus &amp; threat protection > Scan options), then a second opinion scanner."/>
+
+              <TextBlock Style="{StaticResource H2}" Text="How HVNC works (short)"/>
+              <TextBlock Style="{StaticResource Para}" Text="Malware calls CreateDesktop to make an invisible second desktop, then SetThreadDesktop to move its threads onto it. It starts Explorer and your browser there - often with a copy of your browser profile, or your real one - and streams that hidden desktop to the attacker. Everything happens from your PC, your IP and your logged-in sessions, so banks see a normal login. The traffic usually travels over port 443 to look like normal HTTPS. HVNC is a module inside families such as TrickBot, WarzoneRAT, LOBSHOT, PureRAT (PureHVNC), VenomRAT and GlassWorm (MITRE ATT&amp;CK T1564.003 Hidden Window)."/>
+
+              <TextBlock Style="{StaticResource H2}" Text="Ports this monitor watches"/>
+              <TextBlock x:Name="GuidePorts" Style="{StaticResource Para}" FontFamily="Consolas"/>
+
+              <TextBlock Style="{StaticResource H2}" Text="Limits"/>
+              <TextBlock Style="{StaticResource Para}" Text="Checks run every few seconds rather than hooking every API call (that needs a kernel driver / EDR). HVNC keeps its desktop open for the whole session, so this still catches it. Only desktops in your own Windows session are visible. Host names come from the Windows DNS cache; Chrome resolves names itself, so many show only 'Internet'."/>
+            </StackPanel>
+          </ScrollViewer>
+        </TabItem>
+      </TabControl>
+
+      <!-- Details panel -->
+      <Border Grid.Column="1" Margin="12,0,0,0" Background="#161B22" CornerRadius="10" Padding="14" BorderBrush="#30363D" BorderThickness="1">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Details" FontSize="15" FontWeight="Bold" Margin="0,0,0,8"/>
+          <WrapPanel DockPanel.Dock="Bottom" Margin="-6,10,0,0">
+            <Button x:Name="BtnOpen" Content="Open file location" Margin="6,6,0,0"/>
+            <Button x:Name="BtnVT" Content="Check on VirusTotal" Margin="6,6,0,0"
+                    ToolTip="Opens virustotal.com with the file's SHA-256 hash (only the hash is sent, not the file)."/>
+            <Button x:Name="BtnTrust" Content="Trust this program" Margin="6,6,0,0"
+                    ToolTip="Mark this exact file (by SHA-256) as trusted. If the file ever changes it becomes untrusted again."/>
+            <Button x:Name="BtnCopy" Content="Copy details" Margin="6,6,0,0"/>
+            <Button x:Name="BtnKill" Content="End process" Margin="6,6,0,0" Background="#5A1D1D" BorderBrush="#8E2A2A"/>
+          </WrapPanel>
+          <TextBox x:Name="DetailsBox" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                   FontFamily="Consolas" FontSize="12" BorderThickness="0" Background="#0D1117" Padding="10"
+                   Text="Select a row to see why it got its colour."/>
+        </DockPanel>
+      </Border>
+    </Grid>
+
+    <TextBlock x:Name="StatusText" Grid.Row="4" Margin="2,10,0,0" Foreground="#8B949E" Text="Starting..."/>
+  </Grid>
+</Window>

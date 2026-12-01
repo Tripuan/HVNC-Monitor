@@ -1,0 +1,861 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Management;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace AntiHvnc
+{
+    /*  Detection engine. It only reads system state; it never changes anything and never sends anything
+        over the network.
+
+        Colour levels used everywhere:
+          Green  = trusted (valid digital signature, nothing odd)
+          Orange = unknown / untrusted (unsigned, remote-access port in use, unusual but not proof of malware)
+          Red    = suspicious (matches an HVNC / RAT behaviour)
+          Gray   = could not be verified (usually: run as Administrator)
+
+        Checks (see HVNC-notes.md for where each one comes from):
+          * hidden desktops (CreateDesktop) and the processes with windows on them (SetThreadDesktop)
+          * executables that can create desktops; unsigned ones are red
+          * browser / explorer started by script or DLL hosts, or by unsigned programs
+          * a second browser instance on the same profile, browser profile cloned into Temp
+          * browsers with remote debugging enabled (cookie / session theft)
+          * extra explorer.exe instances
+          * Windows system file names running from the wrong folder (incl. mstsc.exe outside System32)
+          * unsigned DLLs from user folders loaded into browsers / explorer (injection)
+          * connections on 443 and on remote-access / known RAT / PureHVNC ports                          */
+    public sealed class Engine
+    {
+        // ------------------------------------------------------------------ configuration
+        public sealed class PortInfo { public string Name, Kind; }
+
+        /// Kind: Web = HTTPS (where HVNC / C2 traffic hides), Remote = legitimate remote-desktop tools,
+        /// Rat = default ports of common RATs that ship HVNC modules, Malware = ports seen only for HVNC C2.
+        public static readonly Dictionary<int, PortInfo> Ports = BuildPorts();
+
+        private static Dictionary<int, PortInfo> BuildPorts()
+        {
+            var d = new Dictionary<int, PortInfo>();
+            void Add(string name, string kind, params int[] ports) { foreach (var p in ports) d[p] = new PortInfo { Name = name, Kind = kind }; }
+            Add("HTTPS", "Web", 443);
+            Add("HTTPS alt", "Web", 8443);
+            Add("RDP Remote Desktop", "Remote", 3389);
+            Add("VNC", "Remote", 5800, 5900, 5901, 5902, 5903);
+            Add("TeamViewer", "Remote", 5938);
+            Add("AnyDesk", "Remote", 6568, 7070);
+            Add("RustDesk", "Remote", 21115, 21116, 21117, 21118, 21119);
+            Add("Radmin", "Remote", 4899);
+            Add("WinRM (PowerShell remoting)", "Remote", 5985, 5986);
+            Add("SSH", "Remote", 22);
+            Add("PureRAT / PureHVNC C2", "Malware", 56001, 56002, 56003);
+            Add("Remcos RAT default", "Rat", 2404);
+            Add("Quasar RAT default", "Rat", 4782);
+            Add("njRAT default", "Rat", 5552);
+            Add("AsyncRAT / VenomRAT default", "Rat", 6606, 7707, 8808);
+            Add("XWorm default", "Rat", 7000);
+            return d;
+        }
+
+        private static readonly string[] KnownDesktops = { "Default", "Winlogon", "Disconnect", "Screen-saver" };
+        private static readonly Regex[] BenignDesktops = { new Regex("^sbox_alternate_desktop", RegexOptions.IgnoreCase) };   // Chromium sandbox
+        private static readonly HashSet<string> Browsers = Set("chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "iexplore");
+        private static readonly HashSet<string> Lolbins = Set("rundll32", "regsvr32", "mshta", "wscript", "cscript", "powershell", "pwsh",
+            "msiexec", "installutil", "regasm", "regsvcs", "msbuild", "cmstp", "odbcconf");
+        private static readonly HashSet<string> SystemNames = Set("svchost", "lsass", "services", "wininit", "winlogon", "csrss", "smss", "spoolsv",
+            "taskhostw", "sihost", "ctfmon", "dllhost", "rundll32", "conhost", "runtimebroker", "mstsc", "explorer", "regsvr32", "mshta",
+            "wscript", "cscript", "dwm", "fontdrvhost", "lsaiso", "wuauclt", "userinit", "taskmgr", "searchindexer");
+
+        private static HashSet<string> Set(params string[] s) => new HashSet<string>(s, StringComparer.OrdinalIgnoreCase);
+
+        private static string Env(string n) => Environment.GetEnvironmentVariable(n);
+        private static readonly string WinDir = Env("windir");
+        private static readonly string UserProfile = Env("USERPROFILE");
+        private static readonly string[] WritableRoots = { Env("LOCALAPPDATA"), Env("APPDATA"), Env("TEMP"), Env("ProgramData"), Env("PUBLIC"),
+            Combine(UserProfile, "Downloads"), Combine(UserProfile, "Desktop") };
+        private static readonly string[] TempRoots = { Env("TEMP"), Combine(Env("LOCALAPPDATA"), "Temp"), Combine(WinDir, "Temp") };
+        private static readonly string[] TrustedRoots = { WinDir, Env("ProgramFiles"), Env("ProgramFiles(x86)") };
+        private static readonly string[] WindowsAppsRoot = { Combine(Env("ProgramFiles"), "WindowsApps") };
+        private static readonly string[] SystemDirs = { Combine(WinDir, "System32"), Combine(WinDir, "SysWOW64") };
+
+        private static string Combine(string a, string b) => string.IsNullOrEmpty(a) ? null : System.IO.Path.Combine(a, b);
+
+        private static readonly Dictionary<string, int> Sev = new Dictionary<string, int> { { "Green", 0 }, { "Gray", 1 }, { "Orange", 2 }, { "Red", 3 }, { "Info", -1 } };
+        private static readonly Dictionary<string, string> Tag = new Dictionary<string, string> { { "Green", "OK" }, { "Gray", "UNVERIFIED" }, { "Orange", "UNKNOWN" }, { "Red", "SUSPICIOUS" } };
+
+        private const RegexOptions RI = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        private static readonly Regex RxFirefoxProfile = new Regex(@"-profile\s+(?:""([^""]+)""|(\S+))", RI);
+        private static readonly Regex RxUserDataDir = new Regex(@"--user-data-dir=(?:""([^""]+)""|(\S+))", RI);
+        private static readonly Regex RxRemoteDebug = new Regex(@"--remote-debugging-(port|pipe)", RI);
+        private static readonly Regex RxHeadless = new Regex(@"--headless", RI);
+        private static readonly Regex RxContentProc = new Regex(@"-contentproc", RI);
+        private static readonly Regex RxType = new Regex(@"--type=", RI);
+        private static readonly Regex RxExplorerHelper = new Regex(@"/factory|-Embedding|/separate", RI);
+        private static readonly Regex RxLoopback = new Regex(@"^(127\.|::1$|0\.0\.0\.0$|::$|::ffff:127\.)", RI);
+        private static readonly Regex RxLan = new Regex(@"^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|fe80:|fc|fd)", RI);
+        private static readonly Regex RxLocalListen = new Regex(@"^(127\.|::1$)", RI);
+
+        // ------------------------------------------------------------------ state
+        public string BaseDir { get; }
+        public string LogDir { get; }
+        public string TrustFile { get; }
+        public bool IsAdmin { get; }
+
+        private readonly ConcurrentDictionary<string, Native.SigResult> _sig = new ConcurrentDictionary<string, Native.SigResult>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, Native.PeResult> _fileScan = new ConcurrentDictionary<string, Native.PeResult>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, string> _hash = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, ProcStatic> _static = new Dictionary<string, ProcStatic>();
+        private Dictionary<string, List<string>> _modules = new Dictionary<string, List<string>>();
+        private Dictionary<string, int> _dupSeen = new Dictionary<string, int>();
+        private readonly Dictionary<string, string> _dns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _prevLevels = new Dictionary<string, string>();
+        private HashSet<string> _prevHidden = new HashSet<string>();
+        private Dictionary<string, string> _trust = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private long _trustStamp = -1;
+        private int _tick;
+        private readonly object _logLock = new object();
+
+        public Engine(string baseDir)
+        {
+            BaseDir = baseDir;
+            LogDir = System.IO.Path.Combine(baseDir, "logs");
+            TrustFile = System.IO.Path.Combine(baseDir, "trusted.json");
+            using (var id = WindowsIdentity.GetCurrent())
+                IsAdmin = new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+
+        // ------------------------------------------------------------------ helpers
+        private sealed class Reason
+        {
+            public string S, T; public bool Raw;
+            public Reason(string s, string t, bool raw = false) { S = s; T = t; Raw = raw; }
+        }
+
+        private sealed class ProcStatic
+        {
+            public string Key, Name, BaseName, Path, Cmd, Signer, Base, ParentText, UserData = "default";
+            public int Pid;
+            public long Created;
+            public bool IsBrowser, IsExplorer, IsMain;
+            public List<Reason> Reasons = new List<Reason>();
+        }
+
+        private static bool Under(string path, IEnumerable<string> roots)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            foreach (var r in roots)
+            {
+                if (string.IsNullOrEmpty(r)) continue;
+                if (path.StartsWith(r.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private static string MaxLevel(IEnumerable<Reason> list, string level)
+        {
+            foreach (var r in list) if (Sev[r.S] > Sev[level]) level = r.S;
+            return level;
+        }
+
+        private static void Format(List<Reason> list, string level, string signer, out string summary, out string text)
+        {
+            var sorted = list.Select((r, i) => new { r, i }).OrderByDescending(x => Sev[x.r.S]).ThenBy(x => x.i).Select(x => x.r).ToList();
+            text = string.Join("\r\n", sorted.Select(r => "[" + Tag[r.S] + "] " + r.T));
+            var top = sorted.FirstOrDefault(r => r.S == level);
+            if (top != null && level != "Green") summary = top.T;
+            else if (level == "Green" && !string.IsNullOrEmpty(signer)) summary = "Signed by " + signer;
+            else if (top != null) summary = top.T;
+            else if (level == "Gray") summary = "Cannot read the program file (run as Administrator)";
+            else summary = null;
+        }
+
+        private static string BaseNameOf(string name) => System.IO.Path.GetFileNameWithoutExtension(name ?? "").ToLowerInvariant();
+
+        private Native.SigResult Signature(string path) => _sig.GetOrAdd(path, Native.VerifySignature);
+        private Native.PeResult FileScan(string path) => _fileScan.GetOrAdd(path, Native.ScanFile);
+
+        public string FileHash(string path) => _hash.GetOrAdd(path, p =>
+        {
+            try
+            {
+                using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var sha = SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
+            }
+            catch { return ""; }
+        });
+
+        public static string ComputeHash(string path)
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
+        }
+
+        private static string IpScope(string ip)
+        {
+            if (RxLoopback.IsMatch(ip)) return "Loopback";
+            if (RxLan.IsMatch(ip)) return "LAN";
+            return "Internet";
+        }
+
+        private void Log(string line)
+        {
+            try
+            {
+                lock (_logLock)
+                {
+                    Directory.CreateDirectory(LogDir);
+                    File.AppendAllText(System.IO.Path.Combine(LogDir, "hvnc-" + DateTime.Now.ToString("yyyy-MM-dd") + ".log"),
+                        line + Environment.NewLine, new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+
+        // ------------------------------------------------------------------ user allow-list (trusted.json: { "C:\\path\\app.exe": "<sha256>" })
+        private void ReadUserTrust()
+        {
+            long stamp = File.Exists(TrustFile) ? File.GetLastWriteTimeUtc(TrustFile).Ticks : 0;
+            if (stamp == _trustStamp) return;
+            _trustStamp = stamp;
+            _trust = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (stamp != 0)
+            {
+                try { foreach (var kv in TrustJson.Read(TrustFile)) _trust[kv.Key] = kv.Value; } catch { }
+            }
+            _static = new Dictionary<string, ProcStatic>();   // re-evaluate every process with the new list
+        }
+
+        private static readonly int SelfPid = Process.GetCurrentProcess().Id;
+        private static readonly string SelfPath = Process.GetCurrentProcess().MainModule.FileName;
+        private string _selfHash;
+
+        /// <summary>This process, or another copy of exactly the same AntiHVNC.exe file (e.g. the elevated restart).</summary>
+        private bool IsSelf(Native.RawProcess p)
+        {
+            if (p.Pid == SelfPid) return true;
+            if (string.IsNullOrEmpty(p.Path) || !string.Equals(System.IO.Path.GetFileName(p.Path), System.IO.Path.GetFileName(SelfPath), StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (_selfHash == null) _selfHash = FileHash(SelfPath);
+            return _selfHash.Length > 0 && string.Equals(FileHash(p.Path), _selfHash, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool IsUserTrusted(string path) =>
+            _trust.TryGetValue(path, out var want) && !string.IsNullOrEmpty(want) &&
+            string.Equals(FileHash(path), want, StringComparison.OrdinalIgnoreCase);
+
+        public void AddUserTrust(string path)
+        {
+            var map = File.Exists(TrustFile) ? TrustJson.Read(TrustFile) : new List<KeyValuePair<string, string>>();
+            map.RemoveAll(kv => string.Equals(kv.Key, path, StringComparison.OrdinalIgnoreCase));
+            map.Add(new KeyValuePair<string, string>(path, ComputeHash(path)));
+            TrustJson.Write(TrustFile, map);
+        }
+
+        public void RemoveUserTrust(string path)
+        {
+            if (!File.Exists(TrustFile)) return;
+            var map = TrustJson.Read(TrustFile);
+            map.RemoveAll(kv => string.Equals(kv.Key, path, StringComparison.OrdinalIgnoreCase));
+            TrustJson.Write(TrustFile, map);
+        }
+
+        // ------------------------------------------------------------------ per-process checks that do not change while the process lives (cached)
+        private ProcStatic GetStatic(Native.RawProcess p, Dictionary<int, Native.RawProcess> byPid)
+        {
+            string key = p.Pid + "|" + p.Created;
+            if (_static.TryGetValue(key, out var cached)) return cached;
+
+            var s = new ProcStatic
+            {
+                Key = key, Pid = p.Pid, Name = p.Name, BaseName = BaseNameOf(p.Name), Path = p.Path, Cmd = p.CommandLine,
+                Created = p.Created, Base = "Gray"
+            };
+            var reasons = s.Reasons;
+
+            if (p.Pid == 0 || p.Pid == 4)
+            {
+                s.Base = "Green"; s.Signer = "Microsoft Windows (kernel)";
+                reasons.Add(new Reason("Green", "Windows kernel process"));
+            }
+            else if (IsSelf(p))
+            {
+                // This monitor mentions CreateDesktop / SetThreadDesktop in its own code, so the file scan would flag it.
+                s.Base = "Green"; s.Signer = "Anti-HVNC Monitor (this program)";
+                reasons.Add(new Reason("Green", "This monitor itself (same file as the running copy)"));
+            }
+            else if (!string.IsNullOrEmpty(p.Path))
+            {
+                var sig = Signature(p.Path);
+                s.Signer = sig.Signer;
+                bool userTrusted = sig.Status != "Valid" && sig.Status != "HashMismatch" && IsUserTrusted(p.Path);
+                if (sig.Status == "Valid") s.Base = "Green";
+                else if (Under(p.Path, WindowsAppsRoot))
+                {
+                    s.Base = "Green"; s.Signer = "Microsoft Store package";
+                    reasons.Add(new Reason("Green", "Microsoft Store app (package signature verified by Windows at install)"));
+                }
+                else if (userTrusted)
+                {
+                    s.Base = "Green"; s.Signer = "Trusted by you (file hash matches)";
+                    reasons.Add(new Reason("Green", "Not signed, but you marked this exact file as trusted"));
+                }
+                else if (sig.Status == "HashMismatch")
+                {
+                    s.Base = "Orange";
+                    reasons.Add(new Reason("Red", "Digital signature is BROKEN - the file was modified after it was signed"));
+                }
+                else if (sig.Status == "Revoked")
+                {
+                    s.Base = "Orange";
+                    reasons.Add(new Reason("Red", "The signing certificate was REVOKED - often a stolen certificate used by malware"));
+                }
+                else
+                {
+                    s.Base = "Orange";
+                    reasons.Add(new Reason("Orange", "Not digitally signed (" + sig.Status + ")"));
+                }
+
+                var scan = FileScan(p.Path);
+                var apis = scan.Imports.Concat(scan.Strings).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+                if (apis.Count > 0)
+                {
+                    if (s.Base == "Green")
+                        reasons.Add(new Reason("Green", "Can create desktops (" + string.Join(", ", apis) + ") - normal for signed browsers and sandboxed apps"));
+                    else
+                        reasons.Add(new Reason("Red", "UNSIGNED program that can create hidden desktops (" + string.Join(", ", apis) + ") - core HVNC capability"));
+                }
+                if (s.Base != "Green" && Under(p.Path, WritableRoots))
+                    reasons.Add(new Reason("Orange", "Runs from a user-writable folder (AppData / Temp / Downloads / ProgramData)"));
+
+                if (s.BaseName == "mstsc" && !Under(p.Path, SystemDirs))
+                    reasons.Add(new Reason("Red", "mstsc.exe (Remote Desktop client) running outside System32: " + p.Path));
+                else if (SystemNames.Contains(s.BaseName) && !Under(p.Path, new[] { WinDir }))
+                    reasons.Add(new Reason("Red", "Uses the name of a Windows system file (" + p.Name + ") but runs from " +
+                        System.IO.Path.GetDirectoryName(p.Path) + " - masquerading"));
+            }
+            else
+            {
+                reasons.Add(new Reason("Gray", "Cannot read the program file (protected process, or run as Administrator)"));
+            }
+
+            // Browsers and Explorer: what HVNC launches on the hidden desktop
+            s.IsBrowser = Browsers.Contains(s.BaseName);
+            s.IsExplorer = s.BaseName == "explorer";
+            string cmd = p.CommandLine;
+            if (s.IsBrowser && !string.IsNullOrEmpty(cmd))
+            {
+                Match m;
+                if (s.BaseName == "firefox")
+                {
+                    s.IsMain = !RxContentProc.IsMatch(cmd);
+                    m = RxFirefoxProfile.Match(cmd);
+                }
+                else
+                {
+                    s.IsMain = !RxType.IsMatch(cmd);
+                    m = RxUserDataDir.Match(cmd);
+                }
+                if (m.Success) s.UserData = m.Groups[1].Value + m.Groups[2].Value;
+
+                // only the main browser process: its helper processes inherit the same switches
+                if (s.IsMain && RxRemoteDebug.IsMatch(cmd))
+                    reasons.Add(new Reason("Red", "Browser started with remote debugging ON - lets another program read its cookies and logged-in sessions"));
+                if (s.IsMain && RxHeadless.IsMatch(cmd))
+                    reasons.Add(new Reason("Orange", "Browser running headless (no visible window)"));
+                if (s.IsMain && s.UserData != "default" && Under(s.UserData, TempRoots))
+                    reasons.Add(new Reason("Orange", "Browser profile copied into a Temp folder (" + s.UserData + ") - HVNC clones browser profiles this way"));
+            }
+            if (s.BaseName == "msedgewebview2" && !string.IsNullOrEmpty(cmd) && RxRemoteDebug.IsMatch(cmd))
+                reasons.Add(new Reason("Orange", "WebView2 with remote debugging ON (usually a developer tool or app automation)"));
+
+            // Parent process
+            if (byPid.TryGetValue(p.ParentPid, out var pp) && pp.Created > 0 && p.Created > 0 && pp.Created <= p.Created)
+            {
+                s.ParentText = pp.Name + " (PID " + p.ParentPid + ")";
+                if (s.IsBrowser || s.IsExplorer)
+                {
+                    string pb = BaseNameOf(pp.Name);
+                    if (Lolbins.Contains(pb))
+                        reasons.Add(new Reason("Red", p.Name + " was started by " + pp.Name + " (a script / DLL host) - HVNC launches browsers and Explorer this way"));
+                    else if (pb == "cmd")
+                        reasons.Add(new Reason("Orange", p.Name + " was started from a command prompt"));
+                    else if (!string.IsNullOrEmpty(pp.Path) && pb != s.BaseName && Signature(pp.Path).Status != "Valid")
+                        reasons.Add(new Reason("Red", p.Name + " was started by an UNSIGNED program: " + pp.Path));
+                }
+            }
+            else if (p.ParentPid > 0)
+            {
+                s.ParentText = "PID " + p.ParentPid + " (already exited)";
+            }
+
+            _static[key] = s;
+            return s;
+        }
+
+        // Unsigned DLLs from user folders loaded into browsers / Explorer (injection). Refreshed every ~30 s.
+        private void UpdateModules(IEnumerable<ProcStatic> targets)
+        {
+            var result = new Dictionary<string, List<string>>();
+            foreach (var t in targets)
+            {
+                var bad = new List<string>();
+                try
+                {
+                    using (var proc = Process.GetProcessById(t.Pid))
+                    {
+                        string exeDir = string.IsNullOrEmpty(t.Path) ? null : System.IO.Path.GetDirectoryName(t.Path);
+                        foreach (ProcessModule m in proc.Modules)
+                        {
+                            string fn;
+                            try { fn = m.FileName; } catch { continue; }
+                            if (string.IsNullOrEmpty(fn) || Under(fn, TrustedRoots)) continue;
+                            if (exeDir != null && Under(fn, new[] { exeDir })) continue;
+                            if (Signature(fn).Status != "Valid") bad.Add(fn);
+                        }
+                    }
+                }
+                catch { }
+                result[t.Key] = bad;
+            }
+            _modules = result;
+        }
+
+        // ------------------------------------------------------------------ desktops
+        private List<Item> GetDesktops(Dictionary<int, Native.RawProcess> byPid, Dictionary<int, string> owners)
+        {
+            var items = new List<Item>();
+            foreach (var d in Native.GetDesktops())
+            {
+                bool known = KnownDesktops.Contains(d, StringComparer.OrdinalIgnoreCase);
+                bool benign = BenignDesktops.Any(rx => rx.IsMatch(d));
+                var ownerLines = new List<string>();
+                if (!known)
+                {
+                    var ow = Native.GetDesktopWindowOwners(d);
+                    if (ow == null) ownerLines.Add("(could not open this desktop to list its windows)");
+                    else
+                    {
+                        foreach (var kv in ow)
+                        {
+                            string pn = byPid.TryGetValue(kv.Key, out var rp) ? rp.Name : "?";
+                            ownerLines.Add(pn + " (PID " + kv.Key + ") - " + kv.Value + " window(s)");
+                            if (!benign) owners[kv.Key] = owners.TryGetValue(kv.Key, out var prev) ? prev + ", " + d : d;
+                        }
+                    }
+                }
+
+                string lvl, sum;
+                if (known) { lvl = "Green"; sum = "Normal Windows desktop"; }
+                else if (benign) { lvl = "Green"; sum = "Browser sandbox desktop (normal for Chrome / Edge)"; }
+                else { lvl = "Red"; sum = "NOT a normal Windows desktop - HVNC runs programs on hidden desktops like this"; }
+
+                string why = sum;
+                if (ownerLines.Count > 0) why += "\r\nPrograms with windows on it:\r\n  " + string.Join("\r\n  ", ownerLines);
+                else if (!known) why += "\r\nNo windows on it yet.";
+
+                items.Add(new Item
+                {
+                    Key = "D|" + d, Category = "Desktop", Level = lvl, Process = d, Desktop = d,
+                    Summary = ownerLines.Count > 0 && !known ? sum + ". Used by: " + string.Join("; ", ownerLines) : sum,
+                    Reasons = why
+                });
+            }
+            return items;
+        }
+
+        // ------------------------------------------------------------------ connections
+        private void UpdateDns()
+        {
+            try
+            {
+                var scope = new ManagementScope(@"root\StandardCimv2");
+                using (var q = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT Entry, Data FROM MSFT_DNSClientCache")))
+                using (var res = q.Get())
+                {
+                    foreach (ManagementObject o in res)
+                    {
+                        using (o)
+                        {
+                            var data = o["Data"] as string;
+                            var entry = o["Entry"] as string;
+                            if (!string.IsNullOrEmpty(data) && !string.IsNullOrEmpty(entry)) _dns[data] = entry;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private List<Item> GetConnections(Dictionary<int, Item> procIndex)
+        {
+            if (_tick % 2 == 1) UpdateDns();
+            var items = new List<Item>();
+            var byKey = new Dictionary<string, Item>();
+            var all = Native.GetTcpConnections();
+            var listenPorts = new HashSet<int>(all.Where(c => c.State == "Listen").Select(c => c.LocalPort));
+
+            foreach (var c in all)
+            {
+                string state = c.State;
+                if (state != "Listen" && state != "Established" && state != "SynSent") continue;
+                int lp = c.LocalPort, rp = c.RemotePort;
+                string la = c.LocalAddress, ra = c.RemoteAddress;
+                int pid = c.Pid;
+                procIndex.TryGetValue(pid, out var pi);
+                string plevel = pi?.Level ?? "Gray";
+
+                string dir, scope; int svcPort;
+                if (state == "Listen")
+                {
+                    dir = "Listening"; svcPort = lp;
+                    scope = RxLocalListen.IsMatch(la) ? "Loopback" : "Network";
+                }
+                else
+                {
+                    scope = IpScope(ra);
+                    if (scope == "Loopback") continue;
+                    if (listenPorts.Contains(lp)) { dir = "Inbound"; svcPort = lp; } else { dir = "Outbound"; svcPort = rp; }
+                }
+                Ports.TryGetValue(svcPort, out var port);
+
+                bool include = port != null || ((plevel == "Red" || plevel == "Orange") && scope != "Loopback");
+                if (state == "Listen" && scope == "Loopback" && (port == null || port.Kind == "Web")) include = false;
+                if (!include) continue;
+
+                // one row per program + direction + remote address + port (local ports differ per socket)
+                string ck = state == "Listen" ? "C|" + pid + "|L|" + la + ":" + lp : "C|" + pid + "|" + dir + "|" + ra + "|" + svcPort + "|" + state;
+                if (byKey.TryGetValue(ck, out var existing)) { existing.Count++; continue; }
+
+                var why = new List<Reason>();
+                string level = plevel, kind = "", svcName = "";
+                if (port != null)
+                {
+                    kind = port.Kind; svcName = port.Name;
+                    switch (port.Kind)
+                    {
+                        case "Malware":
+                            level = "Red";
+                            why.Add(new Reason("Red", "Port " + svcPort + " is used by " + port.Name + " infrastructure"));
+                            break;
+                        case "Rat":
+                            if (plevel == "Green")
+                            {
+                                level = MaxLevel(new[] { new Reason("Orange", "") }, level);
+                                why.Add(new Reason("Orange", "Port " + svcPort + " is a common " + port.Name + " port (the program itself is signed)"));
+                            }
+                            else
+                            {
+                                level = "Red";
+                                why.Add(new Reason("Red", "Port " + svcPort + " is a common " + port.Name + " port and the program is not trusted"));
+                            }
+                            break;
+                        case "Remote":
+                            level = MaxLevel(new[] { new Reason("Orange", "") }, level);
+                            if (dir == "Inbound") why.Add(new Reason("Orange", "Someone is connected INTO this PC via " + port.Name));
+                            else if (dir == "Listening") why.Add(new Reason("Orange", "This PC accepts incoming " + port.Name + " connections"));
+                            else why.Add(new Reason("Orange", "This PC is connected out to a " + port.Name + " service"));
+                            break;
+                        case "Web":
+                            if (dir != "Outbound")
+                            {
+                                level = MaxLevel(new[] { new Reason("Orange", "") }, level);
+                                why.Add(new Reason("Orange", "This PC accepts HTTPS connections on port " + svcPort + " - unusual for a home PC"));
+                            }
+                            break;
+                    }
+                }
+                else if (state == "Listen")
+                    why.Add(new Reason(plevel, "Untrusted program is listening for incoming connections on port " + lp));
+                else
+                    why.Add(new Reason(plevel, "Untrusted program is talking to the " + scope + " on port " + rp));
+
+                if (pi != null && !string.IsNullOrEmpty(pi.Reasons))
+                    foreach (var line in pi.Reasons.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries))
+                        why.Add(new Reason("Info", line, true));
+
+                var connLines = why.Select(r => r.Raw ? r.T : "[" + Tag[r.S] + "] " + r.T);
+                var top = why.FirstOrDefault(r => !r.Raw && r.S == level);
+                string summary = null;
+                if (top != null && level != "Green") summary = top.T;
+                else if (pi != null) summary = pi.Summary;
+
+                string remote, hostText;
+                if (state == "Listen")
+                {
+                    remote = "";
+                    hostText = scope == "Loopback" ? "this PC only" : "open to the network";
+                }
+                else
+                {
+                    remote = (ra.Contains(":") ? "[" + ra + "]" : ra) + ":" + rp;
+                    if (!_dns.TryGetValue(ra, out hostText)) hostText = scope;
+                }
+
+                var item = new Item
+                {
+                    Key = ck, Count = 1, Category = "Connection", Level = level, Pid = pid,
+                    Process = pi?.Process ?? "PID " + pid, Path = pi?.Path, Signer = pi?.Signer, Parent = pi?.Parent,
+                    CommandLine = pi?.CommandLine, Desktop = pi?.Desktop,
+                    Direction = dir, Local = (la.Contains(":") ? "[" + la + "]" : la) + ":" + lp, Remote = remote, RemoteHost = hostText,
+                    Port = svcPort, Service = svcName, Kind = kind, State = state,
+                    Summary = summary, Reasons = string.Join("\r\n", connLines)
+                };
+                byKey[ck] = item;
+                items.Add(item);
+            }
+            return items;
+        }
+
+        // ------------------------------------------------------------------ main scan
+        private EventItem NewEvent(string level, string message)
+        {
+            var e = new EventItem { Time = DateTime.Now, Level = level, Message = message };
+            Log(e.Time.ToString("yyyy-MM-dd HH:mm:ss") + " [" + e.LevelText.PadRight(10) + "] " + message);
+            return e;
+        }
+
+        public Snapshot Scan()
+        {
+            var sw = Stopwatch.StartNew();
+            _tick++;
+            var snap = new Snapshot { Time = DateTime.Now, IsAdmin = IsAdmin, First = _tick == 1 };
+            if (snap.First)
+                snap.Events.Add(NewEvent("Gray", "Monitoring started. Administrator: " + (IsAdmin ? "yes." : "no - some programs cannot be verified.")));
+
+            ReadUserTrust();
+
+            // 1. processes
+            var raw = Native.GetProcesses();
+            var byPid = new Dictionary<int, Native.RawProcess>();
+            foreach (var p in raw) byPid[p.Pid] = p;
+
+            // first scan: check all program files in parallel (signatures + desktop-API scan)
+            var newPaths = raw.Where(p => !string.IsNullOrEmpty(p.Path) && !_sig.ContainsKey(p.Path)).Select(p => p.Path)
+                              .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (newPaths.Count > 4)
+                Parallel.ForEach(newPaths, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) },
+                    path => { Signature(path); FileScan(path); });
+
+            // 2. desktops
+            var owners = new Dictionary<int, string>();
+            var desktops = GetDesktops(byPid, owners);
+
+            // 3. static per-process checks
+            var stat = new Dictionary<int, ProcStatic>();
+            var newStatic = new Dictionary<string, ProcStatic>();
+            foreach (var p in raw)
+            {
+                var s = GetStatic(p, byPid);
+                stat[s.Pid] = s;
+                newStatic[s.Key] = s;
+            }
+            _static = newStatic;
+
+            // 4. DLL injection check for browsers / explorer every 10 scans
+            if (_tick % 10 == 1) UpdateModules(stat.Values.Where(s => s.IsBrowser || s.IsExplorer).ToList());
+
+            // 5. checks that compare processes with each other
+            var dyn = new Dictionary<int, List<Reason>>();
+            void AddDyn(int pid, string sev, string text)
+            {
+                if (!dyn.TryGetValue(pid, out var l)) dyn[pid] = l = new List<Reason>();
+                l.Add(new Reason(sev, text));
+            }
+            var plainExplorers = stat.Values.Where(s => s.IsExplorer && !string.IsNullOrEmpty(s.Cmd) && !RxExplorerHelper.IsMatch(s.Cmd))
+                                            .OrderBy(s => s.Created).ToList();
+            foreach (var s in plainExplorers.Skip(1))
+                AddDyn(s.Pid, "Orange", "Extra explorer.exe instance - HVNC starts its own Explorer on the hidden desktop");
+
+            var newDup = new Dictionary<string, int>();
+            foreach (var g in stat.Values.Where(s => s.IsBrowser && s.IsMain).GroupBy(s => s.BaseName + "|" + s.UserData.ToLowerInvariant()))
+            {
+                var list = g.OrderBy(s => s.Created).ToList();
+                if (list.Count < 2) continue;
+                foreach (var s in list.Skip(1))
+                {
+                    _dupSeen.TryGetValue(s.Key, out int seen);
+                    int n = seen + 1;
+                    newDup[s.Key] = n;
+                    if (n >= 2)
+                        AddDyn(s.Pid, "Red", "Second copy of " + s.Name + " running on the SAME browser profile (" + s.UserData +
+                            ") - HVNC uses this to reuse your logged-in sessions");
+                }
+            }
+            _dupSeen = newDup;
+
+            // 6. process items
+            var procIndex = new Dictionary<int, Item>();
+            foreach (var s in stat.Values)
+            {
+                var reasons = new List<Reason>(s.Reasons);
+                string deskName = null;
+                if (owners.TryGetValue(s.Pid, out deskName))
+                    reasons.Add(new Reason("Red", "Has windows on the HIDDEN desktop '" + deskName + "' - this is exactly how HVNC works"));
+                if (dyn.TryGetValue(s.Pid, out var dl)) reasons.AddRange(dl);
+                if (_modules.TryGetValue(s.Key, out var mods))
+                    foreach (var m in mods)
+                        reasons.Add(new Reason("Red", "Unsigned DLL from a user folder is loaded inside " + s.Name + ": " + m + " (possible injection)"));
+
+                string level = MaxLevel(reasons, s.Base);
+                Format(reasons, level, s.Signer, out string summary, out string text);
+                var item = new Item
+                {
+                    Key = "P|" + s.Key, Category = "Process", Level = level, Pid = s.Pid, Process = s.Name,
+                    Path = s.Path, Signer = s.Signer, Parent = s.ParentText, CommandLine = s.Cmd, Desktop = deskName,
+                    Summary = summary, Reasons = text
+                };
+                snap.Processes.Add(item);
+                procIndex[s.Pid] = item;
+            }
+
+            // 7. connections
+            snap.Connections.AddRange(GetConnections(procIndex));
+            snap.Desktops.AddRange(desktops);
+
+            // 8. counts and health
+            foreach (var i in snap.Processes)
+            {
+                switch (i.Level) { case "Red": snap.ProcRed++; break; case "Orange": snap.ProcOrange++; break; case "Gray": snap.ProcGray++; break; default: snap.ProcGreen++; break; }
+            }
+            foreach (var i in snap.Connections)
+            {
+                switch (i.Level) { case "Red": snap.ConnRed++; break; case "Orange": snap.ConnOrange++; break; case "Gray": snap.ConnGray++; break; default: snap.ConnGreen++; break; }
+                if (i.Kind == "Remote" || i.Kind == "Rat" || i.Kind == "Malware")
+                {
+                    snap.RemoteAccess++;
+                    if (i.Level == "Red") snap.RemoteRed++;
+                }
+                if (i.Port == 443)
+                {
+                    snap.Web443 += i.Count;
+                    if (i.Level == "Green") snap.Web443Trusted += i.Count;
+                    else if (i.Level == "Red") snap.Web443Red += i.Count;
+                    else if (i.Level == "Orange") snap.Web443Orange += i.Count;
+                }
+            }
+            snap.HiddenDesktops = snap.Desktops.Count(d => d.Level == "Red");
+
+            int redTotal = snap.ProcRed + snap.ConnRed + snap.HiddenDesktops;
+            int orangeTotal = snap.ProcOrange + snap.ConnOrange;
+            if (redTotal > 0) { snap.Health = "Red"; snap.Headline = "DANGER - suspicious activity found"; }
+            else if (orangeTotal > 0) { snap.Health = "Orange"; snap.Headline = "ATTENTION - some programs are unknown"; }
+            else { snap.Health = "Green"; snap.Headline = "OK - no signs of HVNC or unknown remote access"; }
+
+            snap.Subline = string.Join("   |   ",
+                snap.HiddenDesktops + " hidden desktop(s)",
+                (snap.ProcRed + snap.ConnRed) + " suspicious",
+                (snap.ProcOrange + snap.ConnOrange) + " unknown",
+                snap.Web443 + " connections on 443 (" + snap.Web443Trusted + " trusted)",
+                snap.RemoteAccess + " remote-access");
+            if (snap.ProcGray > 0 && !IsAdmin)
+                snap.Subline += "\n" + snap.ProcGray + " programs could not be checked - restart as Administrator for a full check.";
+
+            // 9. events for anything that newly became orange or red
+            foreach (var it in snap.Desktops.Concat(snap.Processes).Concat(snap.Connections))
+            {
+                if (it.Level != "Red" && it.Level != "Orange") continue;
+                string ek = it.Category == "Connection" ? "C|" + it.Pid + "|" + it.Port + "|" + it.Direction : it.Key;
+                if (!_prevLevels.TryGetValue(ek, out var prev) || Sev[it.Level] > Sev[prev])
+                {
+                    _prevLevels[ek] = it.Level;
+                    string msg;
+                    switch (it.Category)
+                    {
+                        case "Desktop": msg = "Hidden desktop '" + it.Process + "': " + it.Summary; break;
+                        case "Connection": msg = it.Process + " (PID " + it.Pid + ") " + it.Direction.ToLowerInvariant() + " " + it.ServiceText + " " + it.Remote + ": " + it.Summary; break;
+                        default: msg = it.Process + " (PID " + it.Pid + "): " + it.Summary; break;
+                    }
+                    snap.Events.Add(NewEvent(it.Level, msg));
+                }
+            }
+            var hiddenNow = new HashSet<string>(snap.Desktops.Where(d => d.Level == "Red").Select(d => d.Process));
+            foreach (var name in _prevHidden)
+            {
+                if (!hiddenNow.Contains(name))
+                {
+                    snap.Events.Add(NewEvent("Green", "Hidden desktop '" + name + "' was closed"));
+                    _prevLevels.Remove("D|" + name);
+                }
+            }
+            _prevHidden = hiddenNow;
+
+            sw.Stop();
+            snap.ScanMs = sw.Elapsed.TotalMilliseconds;
+            return snap;
+        }
+    }
+
+    /// <summary>Tiny reader / writer for trusted.json ({ "path": "sha256", ... }); compatible with the PowerShell version.</summary>
+    internal static class TrustJson
+    {
+        private static readonly Regex Pair = new Regex(@"""((?:\\.|[^""\\])*)""\s*:\s*""((?:\\.|[^""\\])*)""");
+
+        public static List<KeyValuePair<string, string>> Read(string file)
+        {
+            var list = new List<KeyValuePair<string, string>>();
+            string text = File.ReadAllText(file, Encoding.UTF8);
+            foreach (Match m in Pair.Matches(text))
+                list.Add(new KeyValuePair<string, string>(Unescape(m.Groups[1].Value), Unescape(m.Groups[2].Value)));
+            return list;
+        }
+
+        public static void Write(string file, List<KeyValuePair<string, string>> map)
+        {
+            var sb = new StringBuilder("{\r\n");
+            for (int i = 0; i < map.Count; i++)
+            {
+                sb.Append("    \"").Append(Escape(map[i].Key)).Append("\": \"").Append(Escape(map[i].Value)).Append('"');
+                sb.Append(i < map.Count - 1 ? ",\r\n" : "\r\n");
+            }
+            sb.Append("}\r\n");
+            File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static string Escape(string s)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in s)
+            {
+                if (c == '\\') sb.Append("\\\\");
+                else if (c == '"') sb.Append("\\\"");
+                else if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4"));
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        private static string Unescape(string s)
+        {
+            if (s.IndexOf('\\') < 0) return s;
+            var sb = new StringBuilder();
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c != '\\' || i + 1 >= s.Length) { sb.Append(c); continue; }
+                char n = s[++i];
+                switch (n)
+                {
+                    case 'n': sb.Append('\n'); break;
+                    case 'r': sb.Append('\r'); break;
+                    case 't': sb.Append('\t'); break;
+                    case 'b': sb.Append('\b'); break;
+                    case 'f': sb.Append('\f'); break;
+                    case 'u':
+                        if (i + 4 < s.Length) { sb.Append((char)Convert.ToInt32(s.Substring(i + 1, 4), 16)); i += 4; }
+                        break;
+                    default: sb.Append(n); break;   // \\  \"  \/
+                }
+            }
+            return sb.ToString();
+        }
+    }
+}

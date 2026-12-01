@@ -1,0 +1,424 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Media;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace AntiHvnc
+{
+    public partial class MainWindow : Window
+    {
+        private readonly Engine _engine;
+        private readonly Options _opt;
+
+        private readonly ObservableCollection<Item> _colNet = new ObservableCollection<Item>();
+        private readonly ObservableCollection<Item> _colProc = new ObservableCollection<Item>();
+        private readonly ObservableCollection<Item> _colDesk = new ObservableCollection<Item>();
+        private readonly ObservableCollection<EventItem> _colEvt = new ObservableCollection<EventItem>();
+        private readonly List<ICollectionView> _views = new List<ICollectionView>();
+
+        private string _filterText = "";
+        private bool _onlyProblems;
+
+        // Tile filters: clicking a tile shows only the rows it counts.
+        private sealed class TileFilter
+        {
+            public string Label;
+            public Func<Item, bool> Match;
+            public Func<Snapshot, int> Tab;   // which tab to open
+        }
+        private const int TabNetIdx = 0, TabProcIdx = 1, TabDeskIdx = 2;
+        private Dictionary<Border, TileFilter> _tileFilters;
+        private Border _activeTile;
+        private string _selKey;
+        private object _selected;
+        private Snapshot _lastSnap;
+
+        // scanner thread
+        private Thread _scanner;
+        private volatile bool _stop, _paused;
+        private readonly AutoResetEvent _wake = new AutoResetEvent(false);
+        private volatile bool _scanNow;
+
+        private static readonly Dictionary<string, string> LevelHex = new Dictionary<string, string>
+            { { "Red", "#F85149" }, { "Orange", "#E3A33B" }, { "Green", "#3FB950" }, { "Gray", "#8B949E" } };
+
+        public MainWindow(Engine engine, Options opt)
+        {
+            _engine = engine;
+            _opt = opt;
+            InitializeComponent();
+
+            GuidePorts.Text = BuildPortGuide();
+            if (_engine.IsAdmin) BtnAdmin.Visibility = Visibility.Collapsed;
+
+            _views.Add(SetView(_colNet, GridNet, true));
+            _views.Add(SetView(_colProc, GridProc, true));
+            _views.Add(SetView(_colDesk, GridDesk, true));
+            _views.Add(SetView(_colEvt, GridEvents, false));
+
+            foreach (var g in new[] { GridNet, GridProc, GridDesk, GridEvents })
+                g.SelectionChanged += (s, e) => { if (((DataGrid)s).SelectedItem != null) SetSelected(((DataGrid)s).SelectedItem); };
+
+            _tileFilters = new Dictionary<Border, TileFilter>
+            {
+                [T1] = new TileFilter { Label = "Hidden desktops", Tab = s => TabDeskIdx,
+                    Match = i => i.Category == "Desktop" && i.Level == "Red" },
+                [T2] = new TileFilter { Label = "Suspicious", Tab = s => s != null && s.ProcRed == 0 && s.ConnRed > 0 ? TabNetIdx : TabProcIdx,
+                    Match = i => i.Level == "Red" },
+                [T3] = new TileFilter { Label = "Unknown programs", Tab = s => TabProcIdx,
+                    Match = i => i.Category == "Process" && i.Level == "Orange" },
+                [T4] = new TileFilter { Label = "Port 443 connections", Tab = s => TabNetIdx,
+                    Match = i => i.Category == "Connection" && i.Port == 443 },
+                [T5] = new TileFilter { Label = "Remote-access ports", Tab = s => TabNetIdx,
+                    Match = i => i.Category == "Connection" && (i.Kind == "Remote" || i.Kind == "Rat" || i.Kind == "Malware") },
+                [T6] = new TileFilter { Label = "Not verified", Tab = s => TabProcIdx,
+                    Match = i => i.Category == "Process" && i.Level == "Gray" },
+            };
+            foreach (var tile in _tileFilters.Keys)
+                tile.MouseLeftButtonUp += (s, e) => ToggleTile((Border)s);
+            BtnClearFilter.Click += (s, e) => ToggleTile(null);
+
+            SearchBox.TextChanged +=(s, e) => { _filterText = SearchBox.Text.Trim(); RefreshFilters(); };
+            OnlyProblems.Click += (s, e) => { _onlyProblems = OnlyProblems.IsChecked == true; RefreshFilters(); };
+            BtnScan.Click += (s, e) => { RequestScan(); StatusText.Text = "Scanning..."; };
+            BtnPause.Click += (s, e) => { _paused = !_paused; BtnPause.Content = _paused ? "Resume" : "Pause"; };
+            BtnLogs.Click += (s, e) => { Directory.CreateDirectory(_engine.LogDir); Process.Start("explorer.exe", "\"" + _engine.LogDir + "\""); };
+            BtnAdmin.Click += (s, e) => { if (Program.RestartElevated(_opt)) Close(); };
+            BtnExport.Click += (s, e) => ExportReport();
+            BtnOpen.Click += (s, e) => OpenLocation();
+            BtnCopy.Click += (s, e) => { if (!string.IsNullOrEmpty(DetailsBox.Text)) Clipboard.SetText(DetailsBox.Text); };
+            BtnVT.Click += (s, e) => CheckVirusTotal();
+            BtnTrust.Click += (s, e) => ToggleTrust();
+            BtnKill.Click += (s, e) => EndProcess();
+
+            SetSelected(null);
+            Loaded += (s, e) => StartScanner();
+            Closing += (s, e) => { _stop = true; _wake.Set(); };
+
+            if (!string.IsNullOrEmpty(_opt.Screenshot))
+            {
+                Tabs.SelectedIndex = _opt.ScreenshotTab;
+                var shot = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(1, _opt.ScreenshotSeconds)) };
+                if (_opt.ScreenshotTile >= 1 && _opt.ScreenshotTile <= 6)
+                {
+                    var tile = new[] { T1, T2, T3, T4, T5, T6 }[_opt.ScreenshotTile - 1];
+                    var click = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(1, _opt.ScreenshotSeconds - 2)) };
+                    click.Tick += (s, e) => { click.Stop(); ToggleTile(tile); };
+                    click.Start();
+                }
+                shot.Tick += (s, e) => { shot.Stop(); SaveScreenshot(_opt.Screenshot); Close(); };
+                shot.Start();
+            }
+        }
+
+        // ------------------------------------------------------------------ setup helpers
+        private static string BuildPortGuide()
+        {
+            var lines = Engine.Ports.GroupBy(kv => kv.Value.Name).Select(g =>
+            {
+                string ports = string.Join(", ", g.Select(kv => kv.Key).OrderBy(p => p));
+                string color;
+                switch (g.First().Value.Kind)
+                {
+                    case "Malware": color = "always red"; break;
+                    case "Rat": color = "red if program untrusted"; break;
+                    case "Remote": color = "orange"; break;
+                    default: color = "colour of the program"; break;
+                }
+                return g.Key.PadRight(30) + " " + ports.PadRight(22) + " " + color;
+            }).OrderBy(s => s);
+            return string.Join("\n", lines);
+        }
+
+        private ICollectionView SetView(System.Collections.IEnumerable col, DataGrid grid, bool sort)
+        {
+            var v = CollectionViewSource.GetDefaultView(col);
+            if (sort)
+            {
+                v.SortDescriptions.Add(new SortDescription("LevelRank", ListSortDirection.Ascending));
+                v.SortDescriptions.Add(new SortDescription("Process", ListSortDirection.Ascending));
+            }
+            v.Filter = Filter;
+            grid.ItemsSource = col;
+            return v;
+        }
+
+        private bool Filter(object o)
+        {
+            string t = _filterText;
+            if (o is Item i)
+            {
+                if (_activeTile != null && !_tileFilters[_activeTile].Match(i)) return false;
+                if (_onlyProblems && i.Level == "Green") return false;
+                if (t.Length == 0) return true;
+                return new[] { i.Process, i.Path, i.Signer, i.Remote, i.RemoteHost, i.ServiceText, i.Summary, i.PidText, i.Parent }
+                    .Any(v => v != null && v.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+            if (o is EventItem e)
+            {
+                if (_onlyProblems && e.Level == "Green") return false;
+                return t.Length == 0 || (e.Message ?? "").IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            return true;
+        }
+
+        private void RefreshFilters() { foreach (var v in _views) v.Refresh(); }
+
+        /// <summary>Click a tile: show only its rows and open the matching tab. Click it again (or null): show everything.</summary>
+        private void ToggleTile(Border tile)
+        {
+            _activeTile = tile == null || tile == _activeTile ? null : tile;
+            foreach (var t in _tileFilters.Keys) t.Tag = t == _activeTile ? "on" : null;
+            if (_activeTile != null)
+            {
+                var f = _tileFilters[_activeTile];
+                FilterChipText.Text = "Showing only: " + f.Label;
+                FilterChip.Visibility = Visibility.Visible;
+                Tabs.SelectedIndex = f.Tab(_lastSnap);
+            }
+            else FilterChip.Visibility = Visibility.Collapsed;
+            RefreshFilters();
+        }
+
+        // ------------------------------------------------------------------ background scanner
+        private void StartScanner()
+        {
+            _scanner = new Thread(ScanLoop) { IsBackground = true, Name = "HVNC scanner", Priority = ThreadPriority.BelowNormal };
+            _scanner.Start();
+        }
+
+        private void RequestScan() { _scanNow = true; _wake.Set(); }
+
+        private void ScanLoop()
+        {
+            while (!_stop)
+            {
+                if (!_paused || _scanNow)
+                {
+                    _scanNow = false;
+                    try
+                    {
+                        var snap = _engine.Scan();
+                        Dispatcher.BeginInvoke(new Action(() => { try { UpdateUi(snap); } catch (Exception ex) { StatusText.Text = "UI error: " + ex.Message; } }));
+                    }
+                    catch (Exception ex)
+                    {
+                        Dispatcher.BeginInvoke(new Action(() => StatusText.Text = "Scan error: " + ex.Message));
+                    }
+                }
+                _wake.WaitOne(TimeSpan.FromSeconds(_opt.Interval));
+            }
+        }
+
+        // ------------------------------------------------------------------ UI updates
+        private static SolidColorBrush Brush(string hex) => (SolidColorBrush)new BrushConverter().ConvertFromString(hex);
+
+        private void SetTile(Border tile, TextBlock num, TextBlock sub, int value, string level, string subText)
+        {
+            num.Text = value.ToString();
+            num.Foreground = Brush(LevelHex[level]);
+            tile.BorderBrush = Brush(LevelHex[level]);
+            if (!string.IsNullOrEmpty(subText)) sub.Text = subText;
+        }
+
+        private void SetSelected(object item)
+        {
+            _selected = item;
+            var it = item as Item;
+            if (it != null) { _selKey = it.Key; DetailsBox.Text = it.Details; }
+            else if (item is EventItem ev) { _selKey = null; DetailsBox.Text = ev.TimeText + "  " + ev.LevelText + "\r\n\r\n" + ev.Message; }
+
+            bool hasPath = it != null && !string.IsNullOrEmpty(it.Path);
+            BtnOpen.IsEnabled = hasPath;
+            BtnVT.IsEnabled = hasPath;
+            BtnTrust.IsEnabled = hasPath;
+            BtnKill.IsEnabled = it != null && it.Pid > 4;
+            BtnTrust.Content = hasPath && (it.Signer ?? "").StartsWith("Trusted by you") ? "Remove trust" : "Trust this program";
+        }
+
+        private void RestoreSelection()
+        {
+            if (_selKey == null) return;
+            foreach (var (grid, col) in new[] { (GridNet, _colNet), (GridProc, _colProc), (GridDesk, _colDesk) })
+            {
+                if (!grid.IsVisible) continue;
+                if (grid.SelectedItem is Item cur && cur.Key == _selKey) { DetailsBox.Text = cur.Details; return; }
+                var found = UiSync.Find(col, _selKey);
+                if (found != null) grid.SelectedItem = found;
+            }
+        }
+
+        private void UpdateUi(Snapshot s)
+        {
+            _lastSnap = s;
+            UiSync.Sync(_colNet, s.Connections);
+            UiSync.Sync(_colProc, s.Processes);
+            UiSync.Sync(_colDesk, s.Desktops);
+            if (s.Events.Count > 0) UiSync.Prepend(_colEvt, s.Events, 2000);
+            RestoreSelection();
+
+            string c1, c2, icon;
+            switch (s.Health)
+            {
+                case "Red": c1 = "#7F1D1D"; c2 = "#DC2626"; icon = "!"; break;
+                case "Orange": c1 = "#78350F"; c2 = "#D97706"; icon = "?"; break;
+                default: c1 = "#14532D"; c2 = "#16A34A"; icon = "OK"; break;
+            }
+            G1.Color = (Color)ColorConverter.ConvertFromString(c1);
+            G2.Color = (Color)ColorConverter.ConvertFromString(c2);
+            HealthIcon.Text = icon;
+            HealthIcon.FontSize = icon == "OK" ? 20 : 30;
+            HealthTitle.Text = s.Headline;
+            HealthSub.Text = s.Subline;
+            Title = "Anti-HVNC Monitor - " + s.Headline;
+
+            if (s.HiddenDesktops > 0) SetTile(T1, T1N, T1S, s.HiddenDesktops, "Red", "HVNC sign - see the Desktops tab");
+            else SetTile(T1, T1N, T1S, 0, "Green", "only normal desktops");
+
+            int red = s.ProcRed + s.ConnRed;
+            SetTile(T2, T2N, T2S, red, red > 0 ? "Red" : "Green", s.ProcRed + " programs, " + s.ConnRed + " connections");
+            SetTile(T3, T3N, T3S, s.ProcOrange, s.ProcOrange > 0 ? "Orange" : "Green", s.ProcGreen + " trusted programs running");
+
+            string l443 = s.Web443Red > 0 ? "Red" : s.Web443Orange > 0 ? "Orange" : "Green";
+            SetTile(T4, T4N, T4S, s.Web443, l443, s.Web443Trusted + " trusted, " + s.Web443Orange + " unknown, " + s.Web443Red + " suspicious");
+
+            string lrem = s.RemoteRed > 0 ? "Red" : s.RemoteAccess > 0 ? "Orange" : "Green";
+            SetTile(T5, T5N, T5S, s.RemoteAccess, lrem, s.RemoteAccess > 0 ? "open or active - see Network tab" : "none open or active");
+
+            SetTile(T6, T6N, T6S, s.ProcGray, "Gray", s.IsAdmin ? "protected system processes" : "restart as Administrator to check");
+
+            StatusText.Text = string.Format("Last scan {0:HH:mm:ss} ({1:n1} s)   |   refresh every {2} s   |   Administrator: {3}   |   {4} programs, {5} watched connections   |   log: {6}",
+                s.Time, s.ScanMs / 1000, _opt.Interval, s.IsAdmin ? "yes" : "no", s.Processes.Count, s.Connections.Count, _engine.LogDir);
+
+            if (s.Events.Any(e => e.Level == "Red"))
+            {
+                SystemSounds.Exclamation.Play();
+                if (!s.First) Activate();
+            }
+        }
+
+        // ------------------------------------------------------------------ buttons
+        private void ExportReport()
+        {
+            var snap = _lastSnap;
+            if (snap == null) return;
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                FileName = "hvnc-report-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm") + ".csv",
+                Filter = "CSV file (*.csv)|*.csv"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                Report.WriteCsv(dlg.FileName, snap);
+                StatusText.Text = "Report saved: " + dlg.FileName;
+            }
+            catch (Exception ex) { Message("Could not save the report:\n" + ex.Message); }
+        }
+
+        private void OpenLocation()
+        {
+            if (_selected is Item i && !string.IsNullOrEmpty(i.Path) && File.Exists(i.Path))
+                Process.Start("explorer.exe", "/select,\"" + i.Path + "\"");
+        }
+
+        private void CheckVirusTotal()
+        {
+            if (!(_selected is Item i) || string.IsNullOrEmpty(i.Path)) return;
+            try { Process.Start(new ProcessStartInfo("https://www.virustotal.com/gui/file/" + Engine.ComputeHash(i.Path)) { UseShellExecute = true }); }
+            catch (Exception ex) { Message("Could not read the file:\n" + ex.Message); }
+        }
+
+        private void ToggleTrust()
+        {
+            if (!(_selected is Item i) || string.IsNullOrEmpty(i.Path)) return;
+            try
+            {
+                if ((string)BtnTrust.Content == "Remove trust")
+                {
+                    _engine.RemoveUserTrust(i.Path);
+                    StatusText.Text = "Removed trust for " + i.Path;
+                }
+                else
+                {
+                    string msg = "Mark this file as trusted?\n\n" + i.Path +
+                                 "\n\nOnly do this for programs you recognise. Red findings (hidden desktop, injection, etc.) are still shown.";
+                    if (MessageBox.Show(this, msg, "Trust this program", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                    _engine.AddUserTrust(i.Path);
+                    StatusText.Text = "Trusted: " + i.Path;
+                }
+                RequestScan();
+            }
+            catch (Exception ex) { Message("Could not update the trust list:\n" + ex.Message); }
+        }
+
+        private void EndProcess()
+        {
+            if (!(_selected is Item i) || i.Pid <= 4) return;
+            string msg = "End process " + i.Process + " (PID " + i.Pid + ")?\n\n" + i.Path +
+                         "\n\nUnsaved work in that program will be lost. This does not remove malware from the disk - run a full antivirus scan as well.";
+            if (MessageBox.Show(this, msg, "End process", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            try
+            {
+                using (var p = Process.GetProcessById(i.Pid)) p.Kill();
+                StatusText.Text = "Ended " + i.Process + " (PID " + i.Pid + ")";
+                RequestScan();
+            }
+            catch (Exception ex) { Message("Could not end the process:\n" + ex.Message + "\n\nTry 'Restart as Administrator'."); }
+        }
+
+        private void Message(string text) => MessageBox.Show(this, text, "Anti-HVNC Monitor");
+
+        // ------------------------------------------------------------------ self-test screenshot
+        private void SaveScreenshot(string file)
+        {
+            try
+            {
+                var content = (FrameworkElement)Content;
+                int w = (int)content.ActualWidth + 32, h = (int)content.ActualHeight + 32;
+                var dv = new DrawingVisual();
+                using (var dc = dv.RenderOpen())
+                {
+                    dc.DrawRectangle(Background, null, new Rect(0, 0, w, h));
+                    dc.DrawRectangle(new VisualBrush(content), null, new Rect(16, 16, content.ActualWidth, content.ActualHeight));
+                }
+                var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(dv);
+                var enc = new PngBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(bmp));
+                using (var fs = File.Create(file)) enc.Save(fs);
+            }
+            catch (Exception ex) { File.WriteAllText(file + ".err.txt", ex.ToString()); }
+        }
+    }
+
+    internal static class Report
+    {
+        public static void WriteCsv(string file, Snapshot snap)
+        {
+            var rows = snap.Desktops.Concat(snap.Connections).Concat(snap.Processes).OrderBy(i => i.LevelRank).ToList();
+            var sb = new StringBuilder();
+            sb.AppendLine("\"Category\",\"Status\",\"Program\",\"PID\",\"Direction\",\"Service\",\"Local\",\"Remote\",\"RemoteHost\",\"Connections\",\"SignedBy\",\"StartedBy\",\"Path\",\"Why\",\"AllReasons\",\"CommandLine\"");
+            foreach (var i in rows)
+            {
+                var f = new[] { i.Category, i.LevelText, i.Process, i.PidText, i.Direction, i.ServiceText, i.Local, i.Remote, i.RemoteHost,
+                                i.Count > 0 ? i.Count.ToString() : "", i.Signer, i.Parent, i.Path, i.Summary,
+                                (i.Reasons ?? "").Replace("\r\n", " | "), i.CommandLine };
+                sb.AppendLine(string.Join(",", f.Select(v => "\"" + (v ?? "").Replace("\"", "\"\"") + "\"")));
+            }
+            File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
+        }
+    }
+}

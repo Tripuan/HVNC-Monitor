@@ -1,0 +1,236 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    Harmless simulator that makes the Anti-HVNC Monitor show RED, so you can check that it works.
+
+.DESCRIPTION
+    Nothing here is malware. It imitates the *signs* the monitor looks for and cleans up afterwards:
+
+      HiddenDesktop  An unsigned test program creates a hidden desktop "HvncSimDesktop" and puts an
+                     invisible window on it (CreateDesktop + SetThreadDesktop, like HVNC).
+      Masquerade     The same test program runs from %TEMP% under the name svchost.exe.
+      Mstsc          The test program runs from %TEMP% under the name mstsc.exe (Remote Desktop client
+                     outside System32).
+      RatPorts       The test program listens on 127.0.0.1 ports 56001 (PureRAT / PureHVNC) and
+                     4782 (Quasar RAT). Loopback only: nothing is reachable from the network.
+      BrowserDebug   Microsoft Edge is started by PowerShell with a separate, empty profile in %TEMP% and
+                     remote debugging on 127.0.0.1:9229. An Edge window opens; it is closed at the end.
+
+    The test program is compiled on the spot (not signed) into %TEMP%\HvncSim. Everything is stopped and
+    deleted when the time is up or when you press Ctrl+C.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\Simulate-RedThreats.ps1
+    Runs every scenario for 60 seconds.
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\Simulate-RedThreats.ps1 -Scenario HiddenDesktop,RatPorts -Seconds 120
+#>
+[CmdletBinding()]
+param(
+    [string[]]$Scenario = 'All',
+    [ValidateRange(10, 3600)][int]$Seconds = 60
+)
+
+$ErrorActionPreference = 'Stop'
+$valid = 'All', 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug'
+# accept "-Scenario A,B" both from PowerShell (array) and from cmd / -File (one comma-separated string)
+$Scenario = @($Scenario | ForEach-Object { $_ -split '[,; ]+' } | Where-Object { $_ })
+foreach ($s in $Scenario) {
+    if ($valid -notcontains $s) { throw "Unknown scenario '$s'. Use: $($valid -join ', ')" }
+}
+if ($Scenario -contains 'All') { $Scenario = 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug' }
+
+$root = Join-Path $env:TEMP 'HvncSim'
+New-Item -ItemType Directory -Force -Path $root | Out-Null
+$simExe = Join-Path $root 'hvnc-sim.exe'
+
+# ---------------------------------------------------------------------------
+# Test program: optional hidden desktop with one window, optional loopback listeners, then sleeps.
+# ---------------------------------------------------------------------------
+$source = @'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class HvncSim
+{
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr devmode, uint flags, uint access, IntPtr sa);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool SetThreadDesktop(IntPtr hDesktop);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CloseDesktop(IntPtr hDesktop);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateWindowExW(uint ex, string cls, string name, uint style, int x, int y, int w, int h,
+                                         IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool DestroyWindow(IntPtr hWnd);
+
+    public static int Main(string[] args)
+    {
+        int seconds = 60;
+        string desktop = null;
+        var ports = new List<int>();
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i] == "--seconds") seconds = int.Parse(args[i + 1]);
+            if (args[i] == "--desktop") desktop = args[i + 1];
+            if (args[i] == "--listen") foreach (var p in args[i + 1].Split(',')) ports.Add(int.Parse(p));
+        }
+
+        var listeners = new List<TcpListener>();
+        foreach (var p in ports)
+        {
+            try { var l = new TcpListener(IPAddress.Loopback, p); l.Start(); listeners.Add(l); } catch { }
+        }
+
+        IntPtr desk = IntPtr.Zero;
+        Thread t = null;
+        if (desktop != null)
+        {
+            desk = CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000 /*GENERIC_ALL*/, IntPtr.Zero);
+            if (desk != IntPtr.Zero)
+            {
+                t = new Thread(() =>
+                {
+                    SetThreadDesktop(desk);
+                    IntPtr w = CreateWindowExW(0, "STATIC", "hvnc-sim", 0x10000000 /*WS_VISIBLE*/, 0, 0, 300, 200,
+                                               IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                    Thread.Sleep(seconds * 1000);
+                    if (w != IntPtr.Zero) DestroyWindow(w);
+                });
+                t.IsBackground = true;
+                t.Start();
+            }
+        }
+
+        Thread.Sleep(seconds * 1000);
+        if (t != null) t.Join(2000);
+        if (desk != IntPtr.Zero) CloseDesktop(desk);
+        foreach (var l in listeners) l.Stop();
+        return 0;
+    }
+}
+'@
+
+# Plain version without any desktop functions, so each scenario shows only its own warning.
+$plainSource = @'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+
+public static class PlainSim
+{
+    public static int Main(string[] args)
+    {
+        int seconds = 60;
+        var listeners = new List<TcpListener>();
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i] == "--seconds") seconds = int.Parse(args[i + 1]);
+            if (args[i] == "--listen")
+                foreach (var p in args[i + 1].Split(','))
+                {
+                    try { var l = new TcpListener(IPAddress.Loopback, int.Parse(p)); l.Start(); listeners.Add(l); } catch { }
+                }
+        }
+        Thread.Sleep(seconds * 1000);
+        foreach (var l in listeners) l.Stop();
+        return 0;
+    }
+}
+'@
+$plainExe = Join-Path $root 'plain-sim.exe'
+
+if (-not (Test-Path -LiteralPath $simExe)) {
+    Write-Host "Compiling the unsigned test programs into $root"
+    Add-Type -TypeDefinition $source -OutputAssembly $simExe -OutputType WindowsApplication
+}
+if (-not (Test-Path -LiteralPath $plainExe)) {
+    Add-Type -TypeDefinition $plainSource -OutputAssembly $plainExe -OutputType WindowsApplication
+}
+
+$started = New-Object System.Collections.ArrayList
+$edgeProfile = Join-Path $root 'EdgeProfile'
+
+function Start-Sim([string]$ExeName, [string]$SimArgs) {
+    $exe = $simExe
+    if ($ExeName -ne 'hvnc-sim.exe') {
+        $exe = Join-Path $root $ExeName
+        Copy-Item -LiteralPath $plainExe -Destination $exe -Force
+    }
+    $p = Start-Process -FilePath $exe -ArgumentList "--seconds $($Seconds + 30) $SimArgs" -PassThru
+    [void]$started.Add($p)
+    Write-Host ("  started {0} (PID {1}) {2}" -f $ExeName, $p.Id, $SimArgs)
+}
+
+$expect = New-Object System.Collections.ArrayList
+try {
+    Write-Host ''
+    Write-Host "Starting scenarios for $Seconds seconds: $($Scenario -join ', ')" -ForegroundColor Cyan
+
+    if ($Scenario -contains 'HiddenDesktop') {
+        Start-Sim 'hvnc-sim.exe' '--desktop HvncSimDesktop'
+        [void]$expect.Add('Desktops tab: HvncSimDesktop = SUSPICIOUS; hvnc-sim.exe = SUSPICIOUS (windows on the hidden desktop, unsigned + CreateDesktop)')
+    }
+    if ($Scenario -contains 'Masquerade') {
+        Start-Sim 'svchost.exe' ''
+        [void]$expect.Add('Programs tab: svchost.exe from %TEMP%\HvncSim = SUSPICIOUS (Windows system file name in the wrong folder)')
+    }
+    if ($Scenario -contains 'Mstsc') {
+        Start-Sim 'mstsc.exe' ''
+        [void]$expect.Add('Programs tab: mstsc.exe = SUSPICIOUS (Remote Desktop client outside System32)')
+    }
+    if ($Scenario -contains 'RatPorts') {
+        Start-Sim 'rat-ports.exe' '--listen 56001,4782'
+        [void]$expect.Add('Network tab: rat-ports.exe listening on 56001 (PureRAT / PureHVNC) and 4782 (Quasar) = SUSPICIOUS')
+    }
+    if ($Scenario -contains 'BrowserDebug') {
+        $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ($edge) {
+            $edgeArgs = "--user-data-dir=`"$edgeProfile`" --remote-debugging-port=9229 --no-first-run --no-default-browser-check about:blank"
+            Start-Process -FilePath $edge -ArgumentList $edgeArgs | Out-Null
+            Write-Host "  started Microsoft Edge with remote debugging and a Temp profile (a window will open)"
+            [void]$expect.Add('Programs tab: msedge.exe = SUSPICIOUS (remote debugging ON, started by powershell.exe, profile in Temp)')
+        } else {
+            Write-Host '  Microsoft Edge not found - BrowserDebug skipped' -ForegroundColor Yellow
+        }
+    }
+
+    Write-Host ''
+    Write-Host 'What the monitor should show within a few seconds:' -ForegroundColor Cyan
+    foreach ($e in $expect) { Write-Host "  - $e" }
+    Write-Host ''
+    Write-Host "Everything is cleaned up automatically after $Seconds seconds (or press Ctrl+C)." -ForegroundColor DarkGray
+
+    $end = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $end) {
+        Write-Host ("`r  {0,4} s left " -f [int]($end - (Get-Date)).TotalSeconds) -NoNewline
+        Start-Sleep -Seconds 1
+    }
+    Write-Host ''
+}
+finally {
+    Write-Host 'Cleaning up...' -ForegroundColor Cyan
+    foreach ($p in $started) { try { if (-not $p.HasExited) { $p.Kill() } } catch {} }
+    # Edge processes that use the test profile (never touches your normal Edge windows)
+    $marker = [regex]::Escape($edgeProfile)
+    Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match $marker } |
+        ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }
+    Start-Sleep -Seconds 2
+    for ($i = 0; $i -lt 5 -and (Test-Path -LiteralPath $root); $i++) {
+        try { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Seconds 1 }
+    }
+    if (Test-Path -LiteralPath $root) { Write-Host "Could not fully delete $root (a file is still in use) - safe to delete later." -ForegroundColor Yellow }
+    else { Write-Host 'Done. The monitor should return to its normal colour within a few seconds.' -ForegroundColor Green }
+}

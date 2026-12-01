@@ -1,0 +1,69 @@
+name: Release
+
+# Push a tag like v1.1.0 to publish a GitHub Release with AntiHVNC.exe and its SHA256:
+#   git tag v1.1.0
+#   git push origin v1.1.0
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      SIGNING_CERT_PFX: ${{ secrets.SIGNING_CERT_PFX }}
+      SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version from tag
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Tag must look like v1.2.3, got ${{ github.ref_name }}" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build
+        run: dotnet build AntiHVNC.sln -c Release -warnaserror -p:Version=${{ steps.ver.outputs.version }}
+
+      - name: Test
+        run: dotnet test AntiHVNC.sln -c Release --no-build
+
+      # Optional code signing: add the repository secrets SIGNING_CERT_PFX (base64 of a .pfx)
+      # and SIGNING_CERT_PASSWORD, and this step signs the exe before it is published.
+      - name: Sign (only when a certificate is configured)
+        if: ${{ env.SIGNING_CERT_PFX != '' }}
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT_PFX))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /f $pfx /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 src/AntiHVNC/bin/Release/AntiHVNC.exe
+          if ($LASTEXITCODE) { throw "signing failed" }
+          Remove-Item $pfx
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item src/AntiHVNC/bin/Release/AntiHVNC.exe dist/
+          $hash = (Get-FileHash dist/AntiHVNC.exe -Algorithm SHA256).Hash
+          "$hash  AntiHVNC.exe" | Set-Content dist/AntiHVNC.exe.sha256 -Encoding ascii
+          Write-Host "SHA256 $hash"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/AntiHVNC.exe dist/AntiHVNC.exe.sha256 --title "Anti-HVNC Monitor ${{ github.ref_name }}" --generate-notes --verify-tag

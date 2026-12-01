@@ -1,0 +1,103 @@
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows;
+
+namespace AntiHvnc
+{
+    public sealed class Options
+    {
+        public int Interval = 3;
+        public bool NoElevate;
+        public string Screenshot;
+        public int ScreenshotSeconds = 10;
+        public int ScreenshotTab;
+        public int ScreenshotTile;   // 1-6: click that tile before the screenshot (self-test)
+        public string ReportFile;
+
+        public static Options Parse(string[] args)
+        {
+            var o = new Options();
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i].ToLowerInvariant();
+                string Next() => i + 1 < args.Length ? args[++i] : null;
+                switch (a)
+                {
+                    case "--interval": if (int.TryParse(Next(), out int n)) o.Interval = Math.Max(1, Math.Min(60, n)); break;
+                    case "--no-elevate": o.NoElevate = true; break;
+                    case "--screenshot": o.Screenshot = Next(); break;
+                    case "--screenshot-seconds": if (int.TryParse(Next(), out int s)) o.ScreenshotSeconds = s; break;
+                    case "--screenshot-tab": if (int.TryParse(Next(), out int t)) o.ScreenshotTab = t; break;
+                    case "--screenshot-tile": if (int.TryParse(Next(), out int k)) o.ScreenshotTile = k; break;
+                    case "--report": o.ReportFile = Next(); break;
+                }
+            }
+            return o;
+        }
+
+        public string ToArgs()
+        {
+            var sb = new StringBuilder("--no-elevate --interval " + Interval);
+            return sb.ToString();
+        }
+    }
+
+    public static class Program
+    {
+        /// <summary>Folder that holds logs\ and trusted.json: the folder of AntiHVNC.exe.</summary>
+        public static string BaseDir => AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            var opt = Options.Parse(args);
+            var engine = new Engine(BaseDir);
+
+            // Headless: one scan, write a CSV report, exit. Example: AntiHVNC.exe --report C:\temp\report.csv
+            if (!string.IsNullOrEmpty(opt.ReportFile))
+            {
+                try
+                {
+                    var snap = engine.Scan();
+                    Report.WriteCsv(opt.ReportFile, snap);
+                    File.WriteAllText(opt.ReportFile + ".summary.txt",
+                        snap.Headline + Environment.NewLine + snap.Subline + Environment.NewLine +
+                        "Scan took " + (snap.ScanMs / 1000).ToString("n1") + " s, administrator: " + (snap.IsAdmin ? "yes" : "no") + Environment.NewLine);
+                    return snap.Health == "Red" ? 2 : snap.Health == "Orange" ? 1 : 0;
+                }
+                catch (Exception ex) { File.WriteAllText(opt.ReportFile + ".err.txt", ex.ToString()); return 3; }
+            }
+
+            // Ask for Administrator (recommended). If the user answers No, keep running with normal rights.
+            if (!engine.IsAdmin && !opt.NoElevate && string.IsNullOrEmpty(opt.Screenshot))
+            {
+                if (RestartElevated(opt)) return 0;
+            }
+
+            var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+            app.DispatcherUnhandledException += (s, e) =>
+            {
+                MessageBox.Show("Unexpected error:\n" + e.Exception.Message, "Anti-HVNC Monitor", MessageBoxButton.OK, MessageBoxImage.Error);
+                e.Handled = true;
+            };
+            var win = new MainWindow(engine, opt);
+            return app.Run(win);
+        }
+
+        /// <summary>Start a new elevated copy. Returns false if the UAC prompt was declined.</summary>
+        public static bool RestartElevated(Options opt)
+        {
+            try
+            {
+                var exe = Process.GetCurrentProcess().MainModule.FileName;
+                Process.Start(new ProcessStartInfo(exe, opt.ToArgs()) { UseShellExecute = true, Verb = "runas" });
+                return true;
+            }
+            catch (Win32Exception) { return false; }   // 1223 = the user clicked No
+        }
+    }
+}
