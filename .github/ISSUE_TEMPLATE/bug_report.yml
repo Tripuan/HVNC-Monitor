@@ -1,0 +1,48 @@
+name: Bug report
+description: The monitor crashes, hangs, shows wrong data, or a button doesn't work.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start AntiHVNC.exe as Administrator
+        2. Click the "Port 443" tile
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Monitor version
+      description: Right-click AntiHVNC.exe → Properties → Details → Product version.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Run `winver`.
+      placeholder: Windows 11 24H2 (26100)
+    validations:
+      required: true
+  - type: dropdown
+    id: admin
+    attributes:
+      label: Running as Administrator?
+      options: ["Yes", "No", "Not sure"]
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log or error text
+      description: From the `logs` folder next to AntiHVNC.exe, or `report.csv.err.txt`. Remove anything private.
+      render: text

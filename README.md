@@ -4,6 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/Tripuan/HVNC-Monitor)](https://github.com/Tripuan/HVNC-Monitor/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-blue)
 ![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 A live Windows monitor that looks for signs of **HVNC (Hidden Virtual Network Computing)**: the remote-control
 technique in which malware creates an **invisible second desktop** on your PC, opens your browser there with
@@ -187,3 +188,16 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 - Attackers can change ports and rename files. The signature, desktop and parent-process checks matter more
   than the port list.
 - A program running as Administrator or SYSTEM can hide from, or stop, a monitor that runs as a normal user.
+
+## Contributing and security
+
+- Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). `main` is protected; changes go through a
+  pull request with green CI.
+- Found a **false positive** or a missed detection? Open an issue with the matching template.
+- Found a **security problem** in the monitor itself? Please report it privately: see [SECURITY.md](SECURITY.md).
+- Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+[MIT](LICENSE) © 2026 Tripuan. Provided as-is, without warranty: a detection aid, not a guarantee that a PC is
+clean.

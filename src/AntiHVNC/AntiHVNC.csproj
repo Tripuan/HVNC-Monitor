@@ -17,7 +17,10 @@
     <Product>Anti-HVNC Monitor</Product>
     <AssemblyTitle>Anti-HVNC Monitor</AssemblyTitle>
     <Description>Live monitor for hidden desktops (HVNC), port 443 and remote-access connections.</Description>
-    <Copyright>Local tool</Copyright>
+    <Copyright>Copyright (c) 2026 Tripuan. MIT License.</Copyright>
+    <Authors>Tripuan</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/Tripuan/HVNC-Monitor</RepositoryUrl>
     <DebugType>none</DebugType>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateSupportedRuntime>false</GenerateSupportedRuntime>

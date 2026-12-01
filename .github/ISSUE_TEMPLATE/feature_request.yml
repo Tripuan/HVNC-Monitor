@@ -1,0 +1,21 @@
+name: Feature request
+description: A new detection, a UI improvement or another idea.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like the monitor to do?
+      description: For a new detection, say which HVNC sign it catches and include a public source (report, MITRE technique) if you have one.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
