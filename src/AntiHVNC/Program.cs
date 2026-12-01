@@ -102,21 +102,15 @@ namespace AntiHvnc
             bool selfTest = !string.IsNullOrEmpty(opt.Screenshot);
 
             // One monitor per user session: a second start brings the running one to the front instead.
-            Mutex single = null;
+            SingleInstance single = null;
             if (!selfTest)
             {
-                single = new Mutex(false, SingleInstanceName);
-                bool owned;
+                single = new SingleInstance();
                 // wait a little: "Restart as Administrator" starts the new copy just before the old one exits
-                try { owned = single.WaitOne(TimeSpan.FromSeconds(opt.Background ? 2 : 3)); }
-                catch (AbandonedMutexException) { owned = true; }
-                if (!owned)
+                if (!single.TryAcquire(TimeSpan.FromSeconds(opt.Background ? 2 : 3)))
                 {
                     single.Dispose();
-                    if (!opt.Background && !SignalRunningInstance())
-                        MessageBox.Show("HVNC Monitor is already running - look for its icon in the notification area (tray).",
-                            "HVNC Monitor", MessageBoxButton.OK, MessageBoxImage.Information);
-                    return 0;
+                    return AlreadyRunning(opt);
                 }
             }
 
@@ -125,10 +119,10 @@ namespace AntiHvnc
                 // Ask for Administrator (recommended). If the user answers No, keep running with normal rights.
                 if (!engine.IsAdmin && !opt.NoElevate && !opt.Background && !selfTest)
                 {
-                    if (single != null) { single.ReleaseMutex(); single.Dispose(); single = null; }
+                    single?.Release();
                     if (RestartElevated(opt)) return 0;
-                    single = new Mutex(false, SingleInstanceName);
-                    try { single.WaitOne(TimeSpan.FromSeconds(2)); } catch (AbandonedMutexException) { }
+                    // UAC declined: another copy may have started in the meantime
+                    if (single != null && !single.TryAcquire(TimeSpan.FromSeconds(2))) return AlreadyRunning(opt);
                 }
 
                 // Closing the window may only hide it (tray), so the app ends when MainWindow says so.
@@ -145,28 +139,23 @@ namespace AntiHvnc
             }
             finally
             {
-                if (single != null) { try { single.ReleaseMutex(); } catch (ApplicationException) { } single.Dispose(); }
+                single?.Dispose();
             }
         }
 
-        private const string SingleInstanceName = @"Local\HVNC-Monitor-UI";
-        private const string ShowEventName = @"Local\HVNC-Monitor-Show";
-
-        /// <summary>Asks the running copy to show its window. False if it could not be reached (e.g. it runs elevated).</summary>
-        private static bool SignalRunningInstance()
+        /// <summary>Another copy runs: ask it to show its window (or say where it is) and exit.</summary>
+        private static int AlreadyRunning(Options opt)
         {
-            try
-            {
-                using (var ev = EventWaitHandle.OpenExisting(ShowEventName)) return ev.Set();
-            }
-            catch (Exception) { return false; }
+            if (!opt.Background && !SingleInstance.SignalRunningCopy())
+                MessageBox.Show("HVNC Monitor is already running - look for its icon in the notification area (tray).",
+                    "HVNC Monitor", MessageBoxButton.OK, MessageBoxImage.Information);
+            return 0;
         }
 
         private static void WatchForShowRequests(MainWindow win)
         {
-            EventWaitHandle ev;
-            try { ev = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName); }
-            catch (Exception) { return; }
+            var ev = SingleInstance.CreateShowEvent();
+            if (ev == null) return;
             var t = new Thread(() =>
             {
                 while (true)

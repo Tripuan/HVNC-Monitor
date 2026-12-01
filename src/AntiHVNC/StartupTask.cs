@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Xml.Linq;
@@ -89,14 +90,48 @@ namespace AntiHvnc
         /// <summary>Creates or replaces the task. Needs Administrator when <paramref name="runElevated"/> is true.</summary>
         public static void Register(string exePath, string taskName = TaskName, bool runElevated = true)
         {
-            string xmlFile = Path.Combine(Path.GetTempPath(), "hvnc-monitor-task-" + Guid.NewGuid().ToString("N") + ".xml");
+            // schtasks reads the definition from a file. Put it in a new folder that only Administrators and SYSTEM
+            // can open, so a normal-rights program cannot swap the file before the elevated schtasks reads it.
+            string dir = Path.Combine(Path.GetTempPath(), "hvnc-task-" + Guid.NewGuid().ToString("N"));
+            if (runElevated) Directory.CreateDirectory(dir, AdminOnly());
+            else Directory.CreateDirectory(dir);
+            string xmlFile = Path.Combine(dir, "task.xml");
             try
             {
                 File.WriteAllText(xmlFile, BuildXml(exePath, CurrentUser(), runElevated), Encoding.Unicode);
                 var r = Schtasks("/Create /TN \"" + taskName + "\" /XML \"" + xmlFile + "\" /F");
                 if (r.ExitCode != 0) throw new InvalidOperationException("Task Scheduler refused the task: " + r.Output.Trim());
             }
-            finally { try { File.Delete(xmlFile); } catch (Exception) { } }
+            finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
+        }
+
+        internal static DirectorySecurity AdminOnly()
+        {
+            var sec = new DirectorySecurity();
+            sec.SetAccessRuleProtection(true, false);   // no inherited rules from %TEMP%
+            foreach (var sid in new[] { WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid })
+                sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            sec.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+            return sec;
+        }
+
+        /// <summary>
+        /// True when <paramref name="exePath"/> is in a folder that normal-rights programs can usually change
+        /// (anything outside Program Files and Windows). A task that starts such a file as Administrator lets any
+        /// program that replaces the file run as Administrator at every sign-in.
+        /// </summary>
+        public static bool IsInUserWritableFolder(string exePath)
+        {
+            string full;
+            try { full = Path.GetFullPath(exePath); } catch (Exception) { return true; }
+            foreach (var root in new[] { Environment.GetEnvironmentVariable("ProgramFiles"), Environment.GetEnvironmentVariable("ProgramFiles(x86)"),
+                                         Environment.GetEnvironmentVariable("windir") })
+            {
+                if (string.IsNullOrEmpty(root)) continue;
+                if (full.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            return true;
         }
 
         /// <summary>Removes the task; nothing happens if it does not exist.</summary>
@@ -119,11 +154,17 @@ namespace AntiHvnc
             };
             using (var p = Process.Start(psi))
             {
-                // read both streams fully before waiting, so a large /XML output cannot block the child
+                // read both streams in the background so a large /XML output cannot block the child,
+                // and so the 30 s limit below really applies
+                var output = p.StandardOutput.ReadToEndAsync();
                 var err = p.StandardError.ReadToEndAsync();
-                string output = p.StandardOutput.ReadToEnd();
-                if (!p.WaitForExit(30000)) { try { p.Kill(); } catch (Exception) { } return new RunResult { ExitCode = -1, Output = "schtasks.exe did not finish" }; }
-                return new RunResult { ExitCode = p.ExitCode, Output = output + err.Result };
+                if (!p.WaitForExit(30000))
+                {
+                    try { p.Kill(); } catch (Exception) { }
+                    return new RunResult { ExitCode = -1, Output = "schtasks.exe did not finish within 30 seconds" };
+                }
+                p.WaitForExit();   // lets the output reads complete
+                return new RunResult { ExitCode = p.ExitCode, Output = output.Result + err.Result };
             }
         }
     }

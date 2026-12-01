@@ -117,6 +117,8 @@ namespace AntiHvnc
             // the scanner runs whether or not the window is shown (Start with Windows starts hidden in the tray)
             Dispatcher.BeginInvoke(new Action(StartScanner));
             Closing += OnClosing;
+            // sign-out / shutdown: really exit instead of hiding in the tray, or Windows would wait for us
+            if (Application.Current != null) Application.Current.SessionEnding += (s, e) => _exiting = true;
             Closed += (s, e) =>
             {
                 _tray?.Dispose();
@@ -156,7 +158,8 @@ namespace AntiHvnc
             _tray.ScanRequested += RequestScan;
             _tray.PauseRequested += TogglePause;
             _tray.SettingsRequested += () => { ShowFromTray(); OpenSettings(); };
-            _tray.ExitRequested += ExitApp;
+            // after the menu click has finished: exiting disposes the tray and its menu
+            _tray.ExitRequested += () => Dispatcher.BeginInvoke(new Action(ExitApp));
         }
 
         /// <summary>Shows and brings the window to the front (tray icon, notification, or a second start of the exe).</summary>

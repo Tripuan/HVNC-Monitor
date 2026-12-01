@@ -130,6 +130,76 @@ namespace AntiHvnc.Tests
         }
     }
 
+    public class SingleInstanceTests
+    {
+        private static string UniqueName() => @"Local\HVNC-Monitor-test-" + Guid.NewGuid().ToString("N");
+
+        [Fact]
+        public void SecondCopyOnAnotherThreadIsRefusedUntilTheFirstReleases()
+        {
+            string name = UniqueName();
+            using (var first = new SingleInstance(name))
+            {
+                Assert.True(first.TryAcquire(TimeSpan.Zero));
+                bool second = true, afterRelease = false;
+                var t = new System.Threading.Thread(() =>
+                {
+                    using (var other = new SingleInstance(name))
+                    {
+                        second = other.TryAcquire(TimeSpan.FromMilliseconds(200));
+                        System.Threading.Thread.Sleep(10);
+                    }
+                });
+                t.Start(); t.Join();
+                Assert.False(second);
+
+                first.Release();
+                var t2 = new System.Threading.Thread(() =>
+                {
+                    using (var other = new SingleInstance(name)) afterRelease = other.TryAcquire(TimeSpan.FromSeconds(1));
+                });
+                t2.Start(); t2.Join();
+                Assert.True(afterRelease);
+            }
+        }
+
+        [Fact]
+        public void ObjectsAreOpenToTheCurrentUser()
+        {
+            // an elevated monitor creates them; a normal-rights second start must still be able to open them
+            string sddl = SingleInstance.Sddl();
+            string user;
+            using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) user = id.User.Value;
+            Assert.Contains("(A;;GA;;;" + user + ")", sddl);
+            var sec = new System.Security.AccessControl.MutexSecurity();
+            sec.SetSecurityDescriptorSddlForm(sddl);   // valid SDDL
+        }
+    }
+
+    public class StartupFolderSafetyTests
+    {
+        [Fact]
+        public void ProgramFilesAndWindowsAreProtectedEverythingElseIsNot()
+        {
+            string pf = Environment.GetEnvironmentVariable("ProgramFiles");
+            Assert.False(StartupTask.IsInUserWritableFolder(Path.Combine(pf, @"HVNC Monitor\AntiHVNC.exe")));
+            Assert.False(StartupTask.IsInUserWritableFolder(Path.Combine(Environment.GetEnvironmentVariable("windir"), @"x\AntiHVNC.exe")));
+            Assert.True(StartupTask.IsInUserWritableFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "AntiHVNC.exe")));
+            Assert.True(StartupTask.IsInUserWritableFolder(pf + @" Evil\AntiHVNC.exe"));   // "Program Files Evil" is not Program Files
+        }
+
+        [Fact]
+        public void TaskFileFolderIsOnlyForAdministratorsAndSystem()
+        {
+            var sec = StartupTask.AdminOnly();
+            Assert.True(sec.AreAccessRulesProtected);
+            var rules = sec.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier))
+                           .Cast<System.Security.AccessControl.FileSystemAccessRule>()
+                           .Select(r => ((System.Security.Principal.SecurityIdentifier)r.IdentityReference).Value).OrderBy(v => v).ToArray();
+            Assert.Equal(new[] { "S-1-5-18", "S-1-5-32-544" }, rules);
+        }
+    }
+
     public class BackgroundOptionTests
     {
         [Fact]

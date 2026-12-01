@@ -37,7 +37,8 @@ namespace AntiHvnc
             _startWas = registered != null && SamePath(registered, exePath);
             _start = Check("Start with Windows (in the tray, as Administrator)", _startWas || registered != null);
             panel.Children.Add(_start);
-            _startNote = Note("Creates a Task Scheduler task named \"" + StartupTask.TaskName + "\" that starts this copy of the monitor when you sign in. Turning it off removes the task.");
+            _startNote = Note("Creates a Task Scheduler task named \"" + StartupTask.TaskName + "\" that starts this copy of the monitor when you sign in. Turning it off removes the task." +
+                              (StartupTask.IsInUserWritableFolder(exePath) ? " Best used from a copy under Program Files: this folder can be changed by other programs." : ""));
             panel.Children.Add(_startNote);
             if (registered != null && !_startWas)
             {
@@ -81,6 +82,18 @@ namespace AntiHvnc
             if (_isAdmin)
             {
                 bool want = _start.IsChecked == true;
+                if (want && !_startWas && StartupTask.IsInUserWritableFolder(_exePath))
+                {
+                    string msg = "This copy of HVNC Monitor is in a folder that programs running under your account can change:\n\n" +
+                                 Path.GetDirectoryName(_exePath) + "\n\n" +
+                                 "Start with Windows runs it as Administrator. If another program replaced AntiHVNC.exe there, " +
+                                 "that program would also start as Administrator every time you sign in.\n\n" +
+                                 "Safer: copy AntiHVNC.exe to a folder under Program Files (for example C:\\Program Files\\HVNC Monitor), " +
+                                 "start it from there and turn this on from that copy.\n\n" +
+                                 "Turn on Start with Windows for this folder anyway?";
+                    if (MessageBox.Show(this, msg, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                        want = false;
+                }
                 try
                 {
                     if (want) StartupTask.Register(_exePath);          // also re-points a task made for another copy
