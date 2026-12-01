@@ -222,6 +222,7 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 
 ## Contributing and security
 
+- What's planned next: [ROADMAP.md](ROADMAP.md) (two phases, each item tracked as an issue).
 - Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). `main` is protected; changes go through a
   pull request with green CI.
 - Found a **false positive** or a missed detection? Open an issue with the matching template.
