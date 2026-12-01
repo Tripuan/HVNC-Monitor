@@ -30,6 +30,7 @@ To see red alerts without malware: start the monitor, then run `tests\Run red-th
    ```powershell
    dotnet build AntiHVNC.sln -c Release -warnaserror
    dotnet test AntiHVNC.sln -c Release --no-build
+   powershell -ExecutionPolicy Bypass -File tests\Test-Detections.ps1   # simulator + both engines, ~30 s
    ```
 5. If you change a check, update the mapping table in [HVNC-notes.md](HVNC-notes.md) and, where relevant,
    the PowerShell version (`HvncEngine.ps1`) so both stay in step.
@@ -38,7 +39,7 @@ To see red alerts without malware: start the monitor, then run `tests\Run red-th
 ## Rules for `main`
 
 - `main` only changes through pull requests. Direct pushes and force-pushes are blocked.
-- The **Build and test** and **PowerShell lint** checks must pass, and the branch must be up to date with `main`.
+- The **Build and test**, **Detection test** and **PowerShell lint** checks must pass, and the branch must be up to date with `main`.
 - All review conversations must be resolved before merging.
 - Pull requests are **squash-merged**, so the PR title becomes the commit message. Write it in the imperative:
   "Detect X", "Fix Y", "Update Z".

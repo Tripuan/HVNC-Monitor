@@ -23,6 +23,7 @@ dotnet build AntiHVNC.sln -c Release -warnaserror   # exactly as CI; warnings fa
 dotnet test AntiHVNC.sln -c Release --no-build
 .\build.cmd                                          # builds and copies AntiHVNC.exe to the repo root
 src\AntiHVNC\bin\Release\AntiHVNC.exe --report r.csv # one scan, no window; exit 0 green / 1 orange / 2 red / 3 error
+powershell -ExecutionPolicy Bypass -File tests\Test-Detections.ps1   # simulator + both engines, ~30 s (CI job "Detection test")
 ```
 
 PowerShell lint (CI fails on errors): `Invoke-ScriptAnalyzer -Path . -Recurse -Severity Error`.

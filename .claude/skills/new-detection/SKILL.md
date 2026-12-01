@@ -46,8 +46,9 @@ State this plan briefly before you write any code.
 
 - Add or update the row: article point → check → colour. If the check is from general knowledge, not the
   article, say so in the text below the table.
-- If `tests/Simulate-RedThreats.ps1` can safely imitate it, add a scenario and a row to the
-  "Testing the red alerts" table. Never use real malware.
+- If `tests/Simulate-RedThreats.ps1` can safely imitate it, add a scenario with `Add-Expect` lines (what must turn
+  red, with a reason regex) and a row to the "Testing the red alerts" table. `tests/Test-Detections.ps1` and the CI
+  "Detection test" job then check it in both engines automatically. Never use real malware.
 
 ## 6. Verify
 
@@ -55,6 +56,7 @@ State this plan briefly before you write any code.
 dotnet build AntiHVNC.sln -c Release -warnaserror
 dotnet test AntiHVNC.sln -c Release --no-build
 src\AntiHVNC\bin\Release\AntiHVNC.exe --report "$env:TEMP\r.csv"
+powershell -ExecutionPolicy Bypass -File tests\Test-Detections.ps1
 ```
 
 Check the report on this PC for unexpected rows caused by the new check (false positives). Then run the
