@@ -28,7 +28,11 @@
 [CmdletBinding()]
 param(
     [string[]]$Scenario = 'All',
-    [ValidateRange(10, 3600)][int]$Seconds = 60
+    [ValidateRange(10, 3600)][int]$Seconds = 60,
+    # For automated tests (tests\Test-Detections.ps1): write what the monitor must show as JSON to this file
+    # once every scenario has started, and stop early (with the normal clean-up) as soon as -StopFile exists.
+    [string]$ExpectFile,
+    [string]$StopFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -173,6 +177,13 @@ function Start-Sim([string]$ExeName, [string]$SimArgs) {
 }
 
 $expect = New-Object System.Collections.ArrayList
+# Machine-readable version of $expect: one entry per row the monitor must show as SUSPICIOUS (Red).
+# category = Desktop / Process / Connection, program = name in the row, port = connection port (0 = any),
+# reason = regex that must match one of the row's reasons. Reason texts are the same in both engines.
+$expectRows = New-Object System.Collections.ArrayList
+function Add-Expect([string]$Scen, [string]$Category, [string]$Program, [int]$Port, [string]$Reason) {
+    [void]$expectRows.Add([ordered]@{ scenario = $Scen; category = $Category; program = $Program; port = $Port; reason = $Reason })
+}
 try {
     Write-Host ''
     Write-Host "Starting scenarios for $Seconds seconds: $($Scenario -join ', ')" -ForegroundColor Cyan
@@ -180,18 +191,25 @@ try {
     if ($Scenario -contains 'HiddenDesktop') {
         Start-Sim 'hvnc-sim.exe' '--desktop HvncSimDesktop'
         [void]$expect.Add('Desktops tab: HvncSimDesktop = SUSPICIOUS; hvnc-sim.exe = SUSPICIOUS (windows on the hidden desktop, unsigned + CreateDesktop)')
+        Add-Expect 'HiddenDesktop' 'Desktop' 'HvncSimDesktop' 0 'NOT a normal Windows desktop'
+        Add-Expect 'HiddenDesktop' 'Process' 'hvnc-sim.exe' 0 'windows on the HIDDEN desktop'
+        Add-Expect 'HiddenDesktop' 'Process' 'hvnc-sim.exe' 0 'UNSIGNED program that can create hidden desktops'
     }
     if ($Scenario -contains 'Masquerade') {
         Start-Sim 'svchost.exe' ''
         [void]$expect.Add('Programs tab: svchost.exe from %TEMP%\HvncSim = SUSPICIOUS (Windows system file name in the wrong folder)')
+        Add-Expect 'Masquerade' 'Process' 'svchost.exe' 0 'masquerading'
     }
     if ($Scenario -contains 'Mstsc') {
         Start-Sim 'mstsc.exe' ''
         [void]$expect.Add('Programs tab: mstsc.exe = SUSPICIOUS (Remote Desktop client outside System32)')
+        Add-Expect 'Mstsc' 'Process' 'mstsc.exe' 0 'running outside System32'
     }
     if ($Scenario -contains 'RatPorts') {
         Start-Sim 'rat-ports.exe' '--listen 56001,4782'
         [void]$expect.Add('Network tab: rat-ports.exe listening on 56001 (PureRAT / PureHVNC) and 4782 (Quasar) = SUSPICIOUS')
+        Add-Expect 'RatPorts' 'Connection' 'rat-ports.exe' 56001 'PureRAT / PureHVNC'
+        Add-Expect 'RatPorts' 'Connection' 'rat-ports.exe' 4782 'Quasar RAT'
     }
     if ($Scenario -contains 'BrowserDebug') {
         $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
@@ -201,6 +219,7 @@ try {
             Start-Process -FilePath $edge -ArgumentList $edgeArgs | Out-Null
             Write-Host "  started Microsoft Edge with remote debugging and a Temp profile (a window will open)"
             [void]$expect.Add('Programs tab: msedge.exe = SUSPICIOUS (remote debugging ON, started by powershell.exe, profile in Temp)')
+            Add-Expect 'BrowserDebug' 'Process' 'msedge.exe' 0 'remote debugging ON'
         } else {
             Write-Host '  Microsoft Edge not found - BrowserDebug skipped' -ForegroundColor Yellow
         }
@@ -212,8 +231,14 @@ try {
     Write-Host ''
     Write-Host "Everything is cleaned up automatically after $Seconds seconds (or press Ctrl+C)." -ForegroundColor DarkGray
 
+    if ($ExpectFile) {
+        $json = ConvertTo-Json -InputObject @($expectRows.ToArray()) -Depth 3
+        [IO.File]::WriteAllText($ExpectFile, $json, (New-Object Text.UTF8Encoding($false)))
+    }
+
     $end = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $end) {
+        if ($StopFile -and (Test-Path -LiteralPath $StopFile)) { Write-Host ''; Write-Host 'Stop requested.'; break }
         Write-Host ("`r  {0,4} s left " -f [int]($end - (Get-Date)).TotalSeconds) -NoNewline
         Start-Sleep -Seconds 1
     }

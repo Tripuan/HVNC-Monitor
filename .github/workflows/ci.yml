@@ -66,6 +66,34 @@ jobs:
           path: src/AntiHVNC/bin/Release/AntiHVNC.exe
           retention-days: 14
 
+  detection:
+    name: Detection test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build src/AntiHVNC/AntiHVNC.csproj -c Release -warnaserror
+
+      # Runs the harmless red-threat simulator (hidden desktop, masquerading svchost / mstsc, RAT ports,
+      # Edge with remote debugging) and fails if the exe or the PowerShell engine misses any red row.
+      - name: Simulate HVNC signs and check both engines
+        shell: powershell
+        run: ./tests/Test-Detections.ps1 -OutDir "$env:RUNNER_TEMP/detection-test"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: detection-test
+          path: ${{ runner.temp }}/detection-test/
+          if-no-files-found: ignore
+
   powershell:
     name: PowerShell lint
     runs-on: windows-latest

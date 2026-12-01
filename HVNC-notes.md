@@ -130,6 +130,17 @@ Examples: `"Run red-threat test.cmd" HiddenDesktop,RatPorts`, or
 Not simulated: a second browser on your real profile, or a DLL injected into the browser. Doing those
 safely would mean tampering with your real browser.
 
+**Automated version:** `tests\Test-Detections.ps1` starts the simulator, scans with `AntiHVNC.exe --report` and with
+`HvncEngine.ps1`, and fails unless every expected row is red with the expected reason (8 checks per engine, about
+30 s). CI runs it on every push and pull request (job "Detection test"). The expectations come from the simulator
+itself (`-ExpectFile`), so a new scenario only needs `Add-Expect` lines in `Simulate-RedThreats.ps1`.
+
+```powershell
+dotnet build src\AntiHVNC\AntiHVNC.csproj -c Release
+powershell -ExecutionPolicy Bypass -File tests\Test-Detections.ps1            # both engines
+powershell -ExecutionPolicy Bypass -File tests\Test-Detections.ps1 -Engine Exe -Scenario RatPorts
+```
+
 Command-line options of `AntiHVNC.exe`:
 
 - `--no-elevate`: don't ask for Administrator.
