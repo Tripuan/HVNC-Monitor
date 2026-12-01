@@ -1,0 +1,34 @@
+[
+  {
+    "Id": "aaaaaaaa-0000-0000-0000-000000000001",
+    "Verified": "TRUE",
+    "Category": "vulnerable driver",
+    "Created": "2023-01-09",
+    "Tags": ["vuln-example.sys"],
+    "KnownVulnerableSamples": [
+      { "SHA256": "4444444444444444444444444444444444444444444444444444444444444444", "Filename": "vuln-example.sys",
+        "Sections": { "init": { "Entropy": 1.0 }, "INIT": { "Entropy": 2.0 } } },
+      { "SHA256": "", "MD5": "abc" }
+    ]
+  },
+  {
+    "Id": "aaaaaaaa-0000-0000-0000-000000000002",
+    "Verified": "FALSE",
+    "Category": "malicious",
+    "Created": "2024-05-01",
+    "Tags": ["evil-example.sys"],
+    "KnownVulnerableSamples": [
+      { "SHA256": "5555555555555555555555555555555555555555555555555555555555555555", "OriginalFilename": "evil-example.sys" }
+    ]
+  },
+  {
+    "Id": "aaaaaaaa-0000-0000-0000-000000000003",
+    "Verified": "TRUE",
+    "Category": "malicious",
+    "Created": "2024-05-02",
+    "Tags": ["same-as-mb.sys"],
+    "KnownVulnerableSamples": [
+      { "SHA256": "2222222222222222222222222222222222222222222222222222222222222222" }
+    ]
+  }
+]

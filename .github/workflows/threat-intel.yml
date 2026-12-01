@@ -1,14 +1,22 @@
 name: Threat data
 
-# Builds intel.json (known attacker / C2 servers from abuse.ch ThreatFox + Feodo Tracker) every day and
-# publishes it on the "threat-intel" pre-release, where AntiHVNC.exe downloads it from:
+# Builds intel.json every day and publishes it on the "threat-intel" pre-release, where AntiHVNC.exe downloads it:
 #   https://github.com/Tripuan/HVNC-Monitor/releases/download/threat-intel/intel.json
-# Needs the repository secret ABUSECH_AUTH_KEY (free key from https://auth.abuse.ch/). Without it the file
-# is built from Feodo Tracker only and the run shows a warning.
+# Contents:
+#   - known attacker / C2 servers: abuse.ch ThreatFox + Feodo Tracker (CC0)
+#   - known malware files (SHA256): abuse.ch MalwareBazaar, HVNC-capable families (CC0)
+#   - malicious and vulnerable drivers (SHA256): LOLDrivers (Apache-2.0)
+# ThreatFox and MalwareBazaar need the repository secret ABUSECH_AUTH_KEY (free key from https://auth.abuse.ch/).
+# Without it those sources are skipped and the run shows a warning.
 on:
   schedule:
     - cron: '23 4 * * *'     # daily, 04:23 UTC
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish to the threat-intel release (off = only build and attach as a run artifact)'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -23,18 +31,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Windows PowerShell 5.1 on purpose: the LOLDrivers JSON is read with .NET Framework's JavaScriptSerializer
       - name: Build intel.json
-        shell: pwsh
+        shell: powershell
         env:
           ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
         run: |
+          $ErrorActionPreference = 'Stop'
           ./tools/Build-ThreatIntel.ps1 -OutFile intel.json -WarningVariable w
           if ($w) { $w | ForEach-Object { Write-Host "::warning::$_" } }
           $j = Get-Content intel.json -Raw | ConvertFrom-Json
-          "### Threat data`n" + ($j.sources | ForEach-Object { "- **$($_.name)**: $($_.count) entries $($_.note)" } | Out-String) +
-            "`n$($j.servers.Count) servers, $($j.domains.Count) domains, generated $($j.generated)" >> $env:GITHUB_STEP_SUMMARY
+          $lines = @('### Threat data', '', '| Source | Entries | Note |', '|---|---|---|')
+          $lines += $j.sources | ForEach-Object { "| $($_.name) | $($_.count) | $($_.note) |" }
+          $lines += '', "**$(@($j.servers).Count) servers, $(@($j.domains).Count) domains, $(@($j.files).Count) file fingerprints** (generated $($j.generated))"
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Keep a copy on the run
+        uses: actions/upload-artifact@v7
+        with:
+          name: intel-${{ github.run_id }}
+          path: |
+            intel.json
+            intel.json.sha256
+          retention-days: 7
 
       - name: Publish to the threat-intel release
+        if: github.event_name == 'schedule' || inputs.publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,7 +65,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create threat-intel --prerelease --latest=false --target main `
               --title "Threat data (updated daily)" `
-              --notes "Known attacker (C2) servers for HVNC Monitor, rebuilt every day from abuse.ch ThreatFox and Feodo Tracker (CC0). Used by the **Update threat data** button. Not a program release."
+              --notes "Known attacker (C2) servers and known-bad files for HVNC Monitor, rebuilt every day from abuse.ch ThreatFox, Feodo Tracker and MalwareBazaar (CC0) and LOLDrivers (Apache-2.0). Used by the **Update threat data** button. Not a program release."
             if ($LASTEXITCODE) { throw "could not create the release" }
           }
           gh release upload threat-intel intel.json intel.json.sha256 --clobber

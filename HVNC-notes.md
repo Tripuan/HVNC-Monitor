@@ -73,6 +73,8 @@ which also cites MITRE ATT&CK and Elastic Security Labs. The notes below are par
 | PureRAT / PureHVNC ports 56001-56003 | Any connection on these ports | Red |
 | RAT families listed in the article | Default ports of Remcos 2404, Quasar 4782, njRAT 5552, AsyncRAT/VenomRAT 6606/7707/8808, XWorm 7000 | Red if the program is untrusted, otherwise Orange |
 | Remote-control sessions | RDP 3389, VNC 5800/5900-5903, TeamViewer 5938, AnyDesk 6568/7070, RustDesk 21115-21119, Radmin 4899, WinRM 5985/5986, SSH 22 | Orange |
+| Known malware file (exe only) | SHA256 of each running program (and of unsigned DLLs found in browsers / Explorer) is on the MalwareBazaar list of HVNC-capable families | Red |
+| Malicious / vulnerable driver (exe only) | SHA256 of each loaded kernel driver is on the LOLDrivers list (checked about once a minute); shown as a "Driver" row in the Programs tab | Red (malicious) / Orange (vulnerable, or unverified entry) |
 | Known C2 servers (exe only) | Remote IP:port or DNS name is on the threat data list (abuse.ch ThreatFox + Feodo Tracker, updated daily). The program that made the connection turns red too | Red (confidence ≥ 75 %), Orange (lower confidence, or same IP on another port) |
 
 The RAT default ports and remote-tool ports come from general knowledge, not from the article. Attackers can
@@ -131,13 +133,27 @@ Command-line options of `AntiHVNC.exe`:
 - `--update-intel`: download the latest threat data and exit (0 = OK, 3 = failed; details in `logs\intel-update.log`).
   Combine with `--report` to update first, then scan. `--intel-url https://...` uses another copy of `intel.json`.
 
-## Threat data (known attacker servers)
+## Threat data (known attacker servers and known-bad files)
 
-- **Sources:** [abuse.ch ThreatFox](https://threatfox.abuse.ch) (command-and-control IP:port and domains of the
-  last 7 days, confidence ≥ 50 %) and [Feodo Tracker](https://feodotracker.abuse.ch) (botnet C2 IPs). Both are CC0.
+- **Sources:**
+  - [abuse.ch ThreatFox](https://threatfox.abuse.ch) (CC0): command-and-control IP:port and domains of the last 7 days, confidence ≥ 50 %.
+  - [Feodo Tracker](https://feodotracker.abuse.ch) (CC0): botnet C2 IPs.
+  - [MalwareBazaar](https://bazaar.abuse.ch) (CC0): SHA256 of the latest (up to 1,000 each) exe / dll samples of PureHVNC,
+    PureRAT, AsyncRAT, XWorm, RemcosRAT, VenomRAT, DCRat, NjRAT, QuasarRAT, AveMariaRAT (WarzoneRAT), LOBSHOT, TinyNuke,
+    TrickBot, DarkGate, IcedID, plus anything tagged `hvnc` (about 6,000 fingerprints in total).
+  - [LOLDrivers](https://www.loldrivers.io) (Apache-2.0): SHA256 of malicious and vulnerable Windows drivers
+    (attackers load vulnerable signed drivers to switch off security tools - "bring your own vulnerable driver").
+- **What is checked:** connections (servers / domains), every running program file and unsigned DLLs loaded into
+  browsers / Explorer (fingerprints; files over 100 MB are skipped), and loaded kernel drivers (fingerprints, about
+  once a minute and right after an update). Only drivers that are on the list get a row.
+- **A vulnerable driver is not malware.** Old versions of hardware tools (RGB, fan control, overclocking, anti-cheat)
+  often ship one. Orange means: update or remove the program that installed it, or turn on Windows' own
+  "Microsoft Vulnerable Driver Blocklist" (Windows Security → Device security → Core isolation).
 - **Build:** the GitHub workflow `threat-intel.yml` runs `tools\Build-ThreatIntel.ps1` every day at 04:23 UTC and
-  publishes `intel.json` + `intel.json.sha256` on the `threat-intel` pre-release. ThreatFox needs the repository
-  secret `ABUSECH_AUTH_KEY` (free key from https://auth.abuse.ch/); without it only Feodo Tracker is used.
+  publishes `intel.json` + `intel.json.sha256` on the `threat-intel` pre-release. ThreatFox and MalwareBazaar need
+  the repository secret `ABUSECH_AUTH_KEY` (free key from https://auth.abuse.ch/); without it they are skipped.
+  The builder runs under Windows PowerShell 5.1 (the LOLDrivers JSON needs .NET Framework's JSON reader).
+  Run it by hand with "publish" switched off to only build and download the file from the run.
 - **Use:** the **Update threat data** button (or `--update-intel`) downloads the file next to `AntiHVNC.exe`,
   checks its SHA256 and format, and only then replaces the old one. Nothing about the PC is sent: all
   comparisons are local. Without the file, the monitor works exactly as before.
