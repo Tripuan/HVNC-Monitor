@@ -576,12 +576,13 @@ namespace AntiHvnc
 
         private void StopUploadWatch()
         {
+            UploadMonitor u;
             lock (_uploadLock)
             {
-                var u = _upload;
+                u = _upload;
                 _upload = null;
-                u?.Dispose();
             }
+            u?.Dispose();   // outside the lock: Dispose waits for the sampling thread
         }
 
         private readonly object _uploadLock = new object();
@@ -602,7 +603,8 @@ namespace AntiHvnc
         {
             if (up == null) return null;
             string text = "Steady upload of about " + Math.Round(up.AverageBytesPerSecond / 1024) + " KB/s for " + (int)up.Seconds +
-                          " s from this program that is not validly signed - like a screen being streamed (HVNC sends the hidden desktop's picture this way)";
+                          " s from this program that is not validly signed - like a screen being streamed (HVNC sends the hidden desktop's picture this way). " +
+                          "Backups, file sync and home servers can look like this too: if you know this program, trust it";
             return Tuple.Create(otherRedFinding ? "Red" : "Orange", text);
         }
 
