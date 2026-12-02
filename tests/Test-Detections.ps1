@@ -125,8 +125,9 @@ try {
     if ($Engine -ne 'PowerShell') {
         Remove-Item -LiteralPath "$csv.scan-now" -Force -ErrorAction SilentlyContinue
         Write-Step 'Exe engine: watching process starts (AntiHVNC.exe --report --watch-seconds)'
-        # --count-loopback-uploads: the simulator's screen stream goes over loopback, which the monitor normally ignores
-        $exeRun = Start-Process -FilePath $Exe -ArgumentList @('--report', "`"$csv`"", '--watch-seconds', '600', '--count-loopback-uploads') -PassThru
+        # --watch-uploads: the screen-streaming check is opt-in; --count-loopback-uploads: the simulator's stream goes
+        # over loopback, which the monitor normally ignores
+        $exeRun = Start-Process -FilePath $Exe -ArgumentList @('--report', "`"$csv`"", '--watch-seconds', '600', '--watch-uploads', '--count-loopback-uploads') -PassThru
         Start-Sleep -Seconds 3
     }
 

@@ -84,6 +84,23 @@ namespace AntiHvnc.Tests
         public void LoopbackIsIgnored(string remote, bool loopback) => Assert.Equal(loopback, UploadMonitor.IsLoopback(remote));
 
         [Fact]
+        public void UploadsAreNotMeasuredUnlessTheUserTurnedItOn()
+        {
+            var dir = TestDirs.New();
+            var engine = new Engine(dir);
+            try
+            {
+                engine.StartProcessWatch();          // WatchUploads defaults to off
+                Assert.False(engine.WatchUploads);
+                Assert.False(engine.MeasuringUploads);
+                engine.SetUploadWatch(true);
+                engine.SetUploadWatch(false);        // turning it off again stops it at once
+                Assert.False(engine.MeasuringUploads);
+            }
+            finally { engine.StopProcessWatch(); TestDirs.Delete(dir); }
+        }
+
+        [Fact]
         public void WithoutAdministratorTheMonitorStaysInactive()
         {
             bool admin;

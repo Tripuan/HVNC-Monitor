@@ -545,14 +545,7 @@ namespace AntiHvnc
                 _watcher = w;
             }
             catch (Exception) { w.Dispose(); }
-
-            // upload rates per program (screen streaming); Windows only allows the byte counters as Administrator
-            if (IsAdmin && _upload == null)
-            {
-                var u = new UploadMonitor(CountLoopbackUploads);
-                try { u.Start(); _upload = u; }
-                catch (Exception) { u.Dispose(); }
-            }
+            SetUploadWatch(WatchUploads);
         }
 
         public void StopProcessWatch()
@@ -560,12 +553,42 @@ namespace AntiHvnc
             var w = _watcher;
             _watcher = null;
             w?.Dispose();
-            var u = _upload;
-            _upload = null;
-            u?.Dispose();
+            StopUploadWatch();
         }
 
+        /// <summary>
+        /// Turns the screen-streaming check on or off while the monitor runs (Settings). It only runs when the user
+        /// turned it on, as Administrator, and while process starts are being watched: it changes system state a
+        /// little (Windows' per-connection byte counters), which is undone when it stops.
+        /// </summary>
+        public void SetUploadWatch(bool on)
+        {
+            WatchUploads = on;
+            lock (_uploadLock)
+            {
+                if (!on || !IsAdmin || _watcher == null) { StopUploadWatch(); return; }
+                if (_upload != null) return;
+                var u = new UploadMonitor(CountLoopbackUploads);
+                try { u.Start(); _upload = u; }
+                catch (Exception) { u.Dispose(); }
+            }
+        }
+
+        private void StopUploadWatch()
+        {
+            lock (_uploadLock)
+            {
+                var u = _upload;
+                _upload = null;
+                u?.Dispose();
+            }
+        }
+
+        private readonly object _uploadLock = new object();
         private volatile UploadMonitor _upload;
+
+        /// <summary>The user turned on the screen-streaming check (Settings, or --watch-uploads). Off by default.</summary>
+        public bool WatchUploads { get; set; }
 
         /// <summary>Testing only (--count-loopback-uploads): the simulator streams over loopback, which is normally ignored.</summary>
         public bool CountLoopbackUploads { get; set; }
