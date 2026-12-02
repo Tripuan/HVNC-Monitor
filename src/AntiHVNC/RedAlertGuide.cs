@@ -80,6 +80,14 @@ namespace AntiHvnc
                     Text = "A driver cannot be ended like a program. Note its name (" + item.Process + "), then uninstall the program that " +
                            "installed it, or let the antivirus scan in the next step remove it."
                 }.Button("Copy details", GuideAction.CopyDetails));
+            else if (item != null && item.Category == "Startup")
+                steps.Add(new GuideStep
+                {
+                    Title = "Stop it from starting again",
+                    Text = "This entry (" + item.Location + ", '" + item.Process + "') starts " + System.IO.Path.GetFileName(item.Path ?? "") +
+                           " automatically. Keep the report first, then let the antivirus scan in the next step remove it. " +
+                           "If you remove the entry yourself (Task Manager → Startup apps, or Task Scheduler), the file stays on disk."
+                }.Button("Copy details", GuideAction.CopyDetails));
             else if (item != null && item.Pid > 4)
                 steps.Add(new GuideStep
                 {

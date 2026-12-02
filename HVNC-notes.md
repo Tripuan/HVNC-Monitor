@@ -81,6 +81,7 @@ which also cites MITRE ATT&CK and Elastic Security Labs. The notes below are par
 | PureRAT / PureHVNC ports 56001-56003 | Any connection on these ports | Red |
 | RAT families listed in the article | Default ports of Remcos 2404, Quasar 4782, njRAT 5552, AsyncRAT/VenomRAT 6606/7707/8808, XWorm 7000 | Red if the program is untrusted, otherwise Orange |
 | Remote-control sessions | RDP 3389, VNC 5800/5900-5903, TeamViewer 5938, AnyDesk 6568/7070, RustDesk 21115-21119, Radmin 4899, WinRM 5985/5986, SSH 22 | Orange |
+| Loader survives a restart (general knowledge, not from the article) | Startup scan, refreshed about every 30 scans: Run / RunOnce keys (this user and all users, also 32-bit), the Startup folders (shortcuts resolved), enabled scheduled tasks and automatic services. For rundll32 / regsvr32 / PowerShell / script hosts the script or DLL they are given is checked. Shown in the **Startup** tab. A signed target is green, also in AppData (Discord, Teams and so on). A missing file is gray (left-over entry). The threat-data match is exe only | Orange: target not validly signed, or a script host given code inline; Red: unsigned target that can create hidden desktops, a broken or revoked signature, or (exe only) the file is on the threat-data list |
 | Known malware file (exe only) | SHA256 of each running program (and of unsigned DLLs found in browsers / Explorer) is on the MalwareBazaar list of HVNC-capable families | Red |
 | Malicious / vulnerable driver (exe only) | SHA256 of each loaded kernel driver is on the LOLDrivers list (checked every 20 scans - about once a minute at the default 3 s interval - and right after an update); shown as a "Driver" row in the Programs tab | Red (malicious) / Orange (vulnerable, or unverified entry) |
 | Known C2 servers (exe only) | Remote IP:port or DNS name is on the threat data list (abuse.ch ThreatFox + Feodo Tracker, updated daily). The program that made the connection turns red too | Red (confidence ≥ 75 %), Orange (lower confidence, or same IP on another port) |
@@ -128,6 +129,7 @@ malware, for 60 seconds, then stops and deletes everything. Open the monitor fir
 | `RatPorts` | Listens on 127.0.0.1:56001 and :4782 (loopback only) | Two red Network rows (PureRAT / PureHVNC, Quasar) |
 | `BrowserDebug` | Edge with remote debugging, a Temp profile, started by PowerShell (a window opens) | `msedge.exe` red |
 | `InjectedCode` | A **test program named `msedge.exe`** in `%TEMP%\HvncSim\injected` (never the real browser) copies its own PE header into executable memory inside itself; nothing in it runs | That `msedge.exe` red: program code in memory that belongs to no file. Exe only |
+| `StartupEntry` | A temporary Run value `HvncSimStartup` (this user) points to the unsigned test program; removed at the end | Startup tab: `HvncSimStartup` red - unsigned program that starts automatically and can create hidden desktops |
 | `ShortLivedLauncher` | Unsigned `update-helper.exe` in `%TEMP%` starts Edge (Temp profile) and exits after 0.6 s | `msedge.exe` red: started by an UNSIGNED program (it has already exited). Exe only, needs the monitor running |
 
 Examples: `"Run red-threat test.cmd" HiddenDesktop,RatPorts`, or
@@ -137,8 +139,8 @@ imitates it inside its own test process instead). Doing those
 safely would mean tampering with your real browser.
 
 **Automated version:** `tests\Test-Detections.ps1` starts the simulator, scans with `AntiHVNC.exe --report` and with
-`HvncEngine.ps1`, and fails unless every expected row is red with the expected reason (11 checks for the exe - the
-upload check only as Administrator, as in CI - and 8 for the PowerShell engine, about 50 s). The exe watches process starts from before the simulator runs
+`HvncEngine.ps1`, and fails unless every expected row is red with the expected reason (12 checks for the exe - the
+upload check only as Administrator, as in CI - and 9 for the PowerShell engine, about 50 s). The exe watches process starts from before the simulator runs
 (`--watch-seconds`), so the short-lived launcher is covered too. CI runs it on every push and pull request (job "Detection test"). The expectations come from the simulator
 itself (`-ExpectFile`), so a new scenario only needs `Add-Expect` lines in `Simulate-RedThreats.ps1`.
 

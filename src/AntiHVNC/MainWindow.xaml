@@ -331,6 +331,18 @@
             </DataGrid.Columns>
           </DataGrid>
         </TabItem>
+        <TabItem x:Name="TabStartup" Header="Startup">
+          <DataGrid x:Name="GridStartup">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="Status" CellTemplate="{StaticResource LevelPill}" SortMemberPath="LevelRank" Width="112" MinWidth="112"/>
+              <DataGridTextColumn Header="Entry" Binding="{Binding Process}" Width="200" MinWidth="120"/>
+              <DataGridTextColumn Header="Starts from" Binding="{Binding Location}" Width="170" MinWidth="110"/>
+              <DataGridTextColumn Header="Signed by" Binding="{Binding Signer}" Width="150" MinWidth="100"/>
+              <DataGridTextColumn Header="Why this colour" Binding="{Binding Summary}" Width="320" MinWidth="200"/>
+              <DataGridTextColumn Header="Program" Binding="{Binding Path}" Width="400" MinWidth="150"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </TabItem>
         <TabItem x:Name="TabEvents" Header="Alerts timeline">
           <DataGrid x:Name="GridEvents">
             <DataGrid.Columns>

@@ -243,6 +243,7 @@ namespace Hvnc
         public string Kind { get; set; }
         public string State { get; set; }
         public string Desktop { get; set; }
+        public string Location { get; set; }
         public string Summary { get; set; }
         public string Reasons { get; set; }
         public int Count { get; set; }
@@ -271,7 +272,8 @@ namespace Hvnc
                 var sb = new StringBuilder();
                 Add(sb, "Status", LevelText);
                 Add(sb, "Type", Category);
-                Add(sb, "Process", Process);
+                Add(sb, Category == "Startup" ? "Entry" : "Process", Process);
+                Add(sb, "Starts from", Location);
                 if (Pid > 0) Add(sb, "PID", Pid.ToString());
                 Add(sb, "Path", Path);
                 Add(sb, "Signed by", Signer);
@@ -326,8 +328,10 @@ namespace Hvnc
         public List<Item> Connections = new List<Item>();
         public List<Item> Processes = new List<Item>();
         public List<Item> Desktops = new List<Item>();
+        public List<Item> Startup = new List<Item>();
         public List<EventItem> Events = new List<EventItem>();
         public int ProcRed, ProcOrange, ProcGreen, ProcGray;
+        public int StartupRed, StartupOrange;
         public int ConnRed, ConnOrange, ConnGreen, ConnGray;
         public int HiddenDesktops, RemoteAccess, Web443, Web443Trusted, Web443Red, Web443Orange;
         public string Health, Headline, Subline;
@@ -421,6 +425,7 @@ $script:HE = @{
     Dns          = @{}
     PrevLevels   = @{}
     PrevHidden   = @{}
+    StartupItems = $null
     Trust        = @{}
     TrustStamp   = 'none'
     Hash         = @{}
@@ -923,6 +928,186 @@ function New-HvncEvent([string]$Level, [string]$Message) {
     return $e
 }
 
+# ---------------------------------------------------------------------------
+# Programs that start automatically (persistence): Run / RunOnce keys, Startup folders, scheduled tasks,
+# automatic services. Read-only. Same colours and texts as the exe (StartupScan / Engine.StartupItem);
+# the threat-data match exists only in the exe.
+# ---------------------------------------------------------------------------
+$script:HvncStartupHosts       = @('rundll32', 'regsvr32', 'mshta', 'wscript', 'cscript', 'powershell', 'pwsh', 'cmd')
+$script:HvncStartupScriptHosts = @('mshta', 'wscript', 'cscript', 'powershell', 'pwsh')
+$script:HvncPayloadRx = '(?:"([^"]+?\.(?:dll|exe|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|cpl|ocx))"|([^\s",]+?\.(?:dll|exe|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|cpl|ocx))(?=[\s,]|$))'
+
+function Test-HvncRooted([string]$P) { return ($P -match '^[A-Za-z]:\\' -or $P.StartsWith('\\')) }
+
+function Get-HvncLocatedFile([string]$File) {
+    if (Test-HvncRooted $File) { return $File }
+    $f = $File
+    if (-not [IO.Path]::HasExtension($f)) { $f += '.exe' }
+    $sys = Join-Path $env:windir "System32\$f"
+    if ([IO.File]::Exists($sys)) { return $sys }
+    return $f
+}
+
+function Resolve-HvncStartupTarget([string]$Command) {
+    if ([string]::IsNullOrWhiteSpace($Command)) { return $null }
+    try {
+        $cmd = [Environment]::ExpandEnvironmentVariables($Command.Trim())
+        if ($cmd.StartsWith('\??\')) { $cmd = $cmd.Substring(4) }
+        $exe = $null; $cmdArgs = ''
+        if ($cmd.StartsWith('"')) {
+            $end = $cmd.IndexOf('"', 1)
+            if ($end -lt 0) { $exe = $cmd.Trim('"') } else { $exe = $cmd.Substring(1, $end - 1); $cmdArgs = $cmd.Substring($end + 1).Trim() }
+        } else {
+            $words = $cmd.Split(' ')
+            for ($i = $words.Count; $i -ge 1 -and -not $exe; $i--) {
+                $cand = ($words[0..($i - 1)] -join ' ')
+                if ((Test-HvncRooted $cand) -and ([IO.File]::Exists($cand) -or [IO.File]::Exists("$cand.exe"))) {
+                    $exe = if ([IO.File]::Exists($cand)) { $cand } else { "$cand.exe" }
+                    $cmdArgs = ($words | Select-Object -Skip $i) -join ' '
+                }
+            }
+            if (-not $exe) {
+                $take = 1
+                for ($i = 0; $i -lt $words.Count; $i++) { if ($words[$i] -match '\.exe$') { $take = $i + 1; break } }
+                $exe = ($words[0..($take - 1)] -join ' ')
+                $cmdArgs = ($words | Select-Object -Skip $take) -join ' '
+            }
+        }
+        if (-not $exe) { return $null }
+        $exe = Get-HvncLocatedFile $exe
+        $t = [pscustomobject]@{ Path = $exe; Host = $null; Inline = $false }
+        $bn = [IO.Path]::GetFileNameWithoutExtension($exe)
+        if ($script:HvncStartupHosts -contains $bn) {
+            $t.Host = [IO.Path]::GetFileName($exe)
+            $payload = $null; $first = $null
+            foreach ($m in [regex]::Matches($cmdArgs, $script:HvncPayloadRx, 'IgnoreCase')) {
+                $p = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+                $p = Get-HvncLocatedFile $p.Trim()
+                if ([IO.File]::Exists($p)) { $payload = $p; break }
+                if (-not $first -and (Test-HvncRooted $p)) { $first = $p }
+            }
+            if (-not $payload) { $payload = $first }
+            if ($payload) { $t.Path = $payload }
+            elseif ($script:HvncStartupScriptHosts -contains $bn -and -not [string]::IsNullOrWhiteSpace($cmdArgs)) { $t.Inline = $true }
+        }
+        return $t
+    } catch { return $null }
+}
+
+function Get-HvncStartupEntries {
+    $list = New-Object System.Collections.ArrayList
+    $add = { param($loc, $name, $cmd) if (-not [string]::IsNullOrWhiteSpace($cmd)) { [void]$list.Add([pscustomobject]@{ Location = $loc; Name = $name; Command = $cmd }) } }
+    $runKeys = @('Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Microsoft\Windows\CurrentVersion\RunOnce')
+    foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryHive]::LocalMachine)) {
+        foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
+            if ($hive -eq 'CurrentUser' -and $view -eq 'Registry32') { continue }
+            try {
+                $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+                foreach ($k in $runKeys) {
+                    $key = $root.OpenSubKey($k)
+                    if (-not $key) { continue }
+                    $where = $(if ($k.EndsWith('RunOnce')) { 'RunOnce key' } else { 'Run key' }) +
+                             $(if ($hive -eq 'CurrentUser') { ' (this user)' } elseif ($view -eq 'Registry32') { ' (all users, 32-bit)' } else { ' (all users)' })
+                    foreach ($n in $key.GetValueNames()) {
+                        $v = $key.GetValue($n, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                        if ($v -is [string]) { & $add $where $(if ($n) { $n } else { '(default)' }) $v }
+                    }
+                    $key.Dispose()
+                }
+                $root.Dispose()
+            } catch {}
+        }
+    }
+    $shell = $null
+    try { $shell = New-Object -ComObject WScript.Shell } catch {}
+    foreach ($f in @(@([Environment]::GetFolderPath('Startup'), 'Startup folder (this user)'), @([Environment]::GetFolderPath('CommonStartup'), 'Startup folder (all users)'))) {
+        if (-not $f[0] -or -not (Test-Path -LiteralPath $f[0])) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $f[0] -File -Force -ErrorAction SilentlyContinue)) {
+            if ($file.Name -eq 'desktop.ini') { continue }
+            $cmd = '"' + $file.FullName + '"'
+            if ($file.Extension -eq '.lnk' -and $shell) {
+                try {
+                    $sc = $shell.CreateShortcut($file.FullName)
+                    if ($sc.TargetPath) { $cmd = '"' + $sc.TargetPath + '"' + $(if ($sc.Arguments) { ' ' + $sc.Arguments } else { '' }) }
+                } catch {}
+            }
+            & $add $f[1] $file.Name $cmd
+        }
+    }
+    try {
+        foreach ($t in @(Get-ScheduledTask -ErrorAction Stop)) {
+            if ($t.State -eq 'Disabled') { continue }
+            foreach ($a in @($t.Actions)) {
+                if (-not $a.Execute) { continue }
+                $cmd = '"' + $a.Execute.Trim().Trim('"') + '"' + $(if ($a.Arguments) { ' ' + $a.Arguments } else { '' })
+                & $add 'Scheduled task' ($t.TaskPath + $t.TaskName) $cmd
+            }
+        }
+    } catch {}
+    try {
+        foreach ($s in @(Get-CimInstance -ClassName Win32_Service -Filter "StartMode = 'Auto'" -ErrorAction Stop)) {
+            & $add 'Service (starts automatically)' $s.Name $s.PathName
+        }
+    } catch {}
+    return , $list
+}
+
+function Get-HvncStartupItem($Entry) {
+    $reasons = New-Object System.Collections.ArrayList
+    $signer = $null
+    $t = Resolve-HvncStartupTarget $Entry.Command
+    $path = $null
+    if ($t) { $path = $t.Path }
+    if (-not $path) {
+        $base = 'Gray'; Add-HvncReason $reasons Gray 'Could not tell which program this entry starts'
+    } elseif (-not [IO.File]::Exists($path)) {
+        $base = 'Gray'; Add-HvncReason $reasons Gray 'The file it starts does not exist - probably left over from an uninstalled program'
+    } else {
+        $self = Join-Path $engineDir 'AntiHVNC.exe'
+        if ([IO.Path]::GetFileName($path) -eq 'AntiHVNC.exe' -and [IO.File]::Exists($self) -and (Get-HvncFileHash $path) -eq (Get-HvncFileHash $self)) {
+            $base = 'Green'; $signer = 'Anti-HVNC Monitor (this program)'
+            Add-HvncReason $reasons Green 'This monitor itself (Start with Windows)'
+        } else {
+            $sig = Get-HvncSignature $path
+            $signer = $sig.Signer
+            if ($sig.Status -eq 'Valid') { $base = 'Green' }
+            elseif (Test-HvncUnder $path @((Join-Path $env:ProgramFiles 'WindowsApps'))) { $base = 'Green'; $signer = 'Microsoft Store package' }
+            elseif ($sig.Status -ne 'HashMismatch' -and (Test-HvncUserTrust $path)) {
+                $base = 'Green'; $signer = 'Trusted by you (file hash matches)'
+                Add-HvncReason $reasons Green 'Not signed, but you marked this exact file as trusted'
+            } elseif ($sig.Status -eq 'HashMismatch') {
+                $base = 'Orange'; Add-HvncReason $reasons Red 'Starts automatically, and its digital signature is BROKEN - the file was modified after it was signed'
+            } elseif ($sig.Status -eq 'Revoked') {
+                $base = 'Orange'; Add-HvncReason $reasons Red 'Starts automatically, and its signing certificate was REVOKED or is blocked by Windows - often a stolen certificate used by malware'
+            } else {
+                $base = 'Orange'; Add-HvncReason $reasons Orange ("Starts automatically, but the program is not digitally signed ({0})" -f $sig.Status)
+            }
+            if ($base -ne 'Green') {
+                $scan = Get-HvncFileScan $path
+                $apis = @(@($scan.Imports) + @($scan.Strings) | Where-Object { $_ } | Select-Object -Unique)
+                if ($apis.Count -gt 0) {
+                    Add-HvncReason $reasons Red ("UNSIGNED program that starts automatically and can create hidden desktops ({0}) - core HVNC capability" -f ($apis -join ', '))
+                }
+                if (Test-HvncUnder $path $script:HvncWritableRoots) {
+                    Add-HvncReason $reasons Orange 'Lives in a user-writable folder (AppData / Temp / Downloads / ProgramData / Desktop) - where loaders hide'
+                }
+            }
+        }
+    }
+    if ($t -and $t.Inline) {
+        Add-HvncReason $reasons Orange ("Runs {0} with code written into the entry instead of a program file - a way to hide a loader" -f $t.Host)
+    }
+    $level = Get-HvncMaxLevel $reasons $base
+    $fmt = Format-HvncReasons $reasons $level $signer
+    $text = $fmt.Text
+    if ($t -and $t.Host -and -not $t.Inline -and $t.Host -ne [IO.Path]::GetFileName($path)) { $text += "`r`nStarted through $($t.Host)" }
+    [Hvnc.Item]@{
+        Key = "S|$($Entry.Location)|$($Entry.Name)|$($Entry.Command)"; Category = 'Startup'; Level = $level
+        Process = $Entry.Name; Path = $path; Signer = $signer; Location = $Entry.Location; CommandLine = $Entry.Command
+        Summary = $fmt.Summary; Reasons = $text
+    }
+}
+
 function Invoke-HvncScan {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $script:HE.Tick++
@@ -1025,6 +1210,14 @@ function Invoke-HvncScan {
     foreach ($c in (Get-HvncConnections $procIndex)) { $snap.Connections.Add($c) }
     foreach ($d in $desk.Items) { $snap.Desktops.Add($d) }
 
+    # 7b. programs that start automatically (every ~30 scans; read-only)
+    if (-not $script:HE.StartupItems -or $script:HE.Tick % 30 -eq 1) {
+        $items = New-Object System.Collections.ArrayList
+        foreach ($e in (Get-HvncStartupEntries)) { try { [void]$items.Add((Get-HvncStartupItem $e)) } catch {} }
+        $script:HE.StartupItems = $items
+    }
+    foreach ($i in $script:HE.StartupItems) { $snap.Startup.Add($i) }
+
     # 8. counts and health
     foreach ($i in $snap.Processes) {
         switch ($i.Level) { 'Red' { $snap.ProcRed++ } 'Orange' { $snap.ProcOrange++ } 'Gray' { $snap.ProcGray++ } default { $snap.ProcGreen++ } }
@@ -1038,9 +1231,11 @@ function Invoke-HvncScan {
         }
     }
     $snap.HiddenDesktops = @($snap.Desktops | Where-Object { $_.Level -eq 'Red' }).Count
+    $snap.StartupRed = @($snap.Startup | Where-Object { $_.Level -eq 'Red' }).Count
+    $snap.StartupOrange = @($snap.Startup | Where-Object { $_.Level -eq 'Orange' }).Count
 
-    $redTotal = $snap.ProcRed + $snap.ConnRed + $snap.HiddenDesktops
-    $orangeTotal = $snap.ProcOrange + $snap.ConnOrange
+    $redTotal = $snap.ProcRed + $snap.ConnRed + $snap.HiddenDesktops + $snap.StartupRed
+    $orangeTotal = $snap.ProcOrange + $snap.ConnOrange + $snap.StartupOrange
     if ($redTotal -gt 0) {
         $snap.Health = 'Red'; $snap.Headline = 'DANGER - suspicious activity found'
     } elseif ($orangeTotal -gt 0) {
@@ -1050,8 +1245,8 @@ function Invoke-HvncScan {
     }
     $parts = @(
         ('{0} hidden desktop(s)' -f $snap.HiddenDesktops),
-        ('{0} suspicious' -f ($snap.ProcRed + $snap.ConnRed)),
-        ('{0} unknown' -f ($snap.ProcOrange + $snap.ConnOrange)),
+        ('{0} suspicious' -f ($snap.ProcRed + $snap.ConnRed + $snap.StartupRed)),
+        ('{0} unknown' -f ($snap.ProcOrange + $snap.ConnOrange + $snap.StartupOrange)),
         ('{0} connections on 443 ({1} trusted)' -f $snap.Web443, $snap.Web443Trusted),
         ('{0} remote-access' -f $snap.RemoteAccess)
     )
@@ -1061,7 +1256,7 @@ function Invoke-HvncScan {
     }
 
     # 9. events for anything that newly became orange or red
-    foreach ($it in @(@($snap.Desktops) + @($snap.Processes) + @($snap.Connections))) {
+    foreach ($it in @(@($snap.Desktops) + @($snap.Processes) + @($snap.Connections) + @($snap.Startup))) {
         if ($it.Level -ne 'Red' -and $it.Level -ne 'Orange') { continue }
         if ($it.Category -eq 'Connection') { $ek = 'C|{0}|{1}|{2}' -f $it.Pid, $it.Port, $it.Direction } else { $ek = $it.Key }
         $prev = $script:HE.PrevLevels[$ek]
@@ -1069,6 +1264,7 @@ function Invoke-HvncScan {
             $script:HE.PrevLevels[$ek] = $it.Level
             switch ($it.Category) {
                 'Desktop'    { $msg = "Hidden desktop '{0}': {1}" -f $it.Process, $it.Summary }
+                'Startup'    { $msg = "Starts automatically - {0} '{1}': {2}" -f $it.Location, $it.Process, $it.Summary }
                 'Connection' { $msg = '{0} (PID {1}) {2} {3} {4}: {5}' -f $it.Process, $it.Pid, $it.Direction.ToLower(), $it.ServiceText, $it.Remote, $it.Summary }
                 default      { $msg = '{0} (PID {1}): {2}' -f $it.Process, $it.Pid, $it.Summary }
             }

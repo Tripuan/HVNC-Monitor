@@ -31,7 +31,8 @@ namespace AntiHvnc
           * extra explorer.exe instances
           * Windows system file names running from the wrong folder (incl. mstsc.exe outside System32)
           * unsigned DLLs from user folders loaded into browsers / explorer (injection)
-          * connections on 443 and on remote-access / known RAT / PureHVNC ports                          */
+          * connections on 443 and on remote-access / known RAT / PureHVNC ports
+          * programs that start automatically (Run keys, Startup folders, scheduled tasks, services)       */
     public sealed class Engine
     {
         // ------------------------------------------------------------------ configuration
@@ -851,6 +852,130 @@ namespace AntiHvnc
             _driverIntel = _intel;
         }
 
+        // ------------------------------------------------------------------ startup entries (persistence)
+        private volatile List<Item> _startupItems;
+        private ThreatIntel _startupIntel;
+        private long _startupTrust = long.MinValue;
+        private Task _startupTask;
+
+        /// <summary>Startup entries: read synchronously the first time (so a one-shot --report has them), then refreshed
+        /// in the background every ~30 scans and after the threat data or trust list changed.</summary>
+        private List<Item> GetStartupItems()
+        {
+            bool due = _startupItems == null || _tick % 30 == 1 || !ReferenceEquals(_startupIntel, _intel) || _startupTrust != _trustStamp;
+            if (_startupItems == null)
+            {
+                _startupIntel = _intel; _startupTrust = _trustStamp;
+                _startupItems = BuildStartupItems(StartupScan.Collect());
+            }
+            else if (due && (_startupTask == null || _startupTask.IsCompleted))
+            {
+                _startupIntel = _intel; _startupTrust = _trustStamp;
+                _startupTask = Task.Run(() => { var items = BuildStartupItems(StartupScan.Collect()); _startupItems = items; });
+            }
+            return _startupItems;
+        }
+
+        internal List<Item> BuildStartupItems(IEnumerable<StartupEntry> entries)
+        {
+            var items = new List<Item>();
+            foreach (var e in entries)
+            {
+                try { items.Add(StartupItem(e)); } catch (Exception) { }
+            }
+            return items;
+        }
+
+        internal Item StartupItem(StartupEntry e)
+        {
+            var reasons = new List<Reason>();
+            string baseLevel, signer = null, threat = null, threatLevel = null;
+            var t = StartupScan.ResolveTarget(e.Command, File.Exists, SystemDirs[0]);
+            string path = t?.Path;
+            if (string.IsNullOrEmpty(path))
+            {
+                baseLevel = "Gray";
+                reasons.Add(new Reason("Gray", "Could not tell which program this entry starts"));
+            }
+            else if (!File.Exists(path))
+            {
+                baseLevel = "Gray";
+                reasons.Add(new Reason("Gray", "The file it starts does not exist - probably left over from an uninstalled program"));
+            }
+            else if (IsSelfFile(path))
+            {
+                baseLevel = "Green"; signer = "Anti-HVNC Monitor (this program)";
+                reasons.Add(new Reason("Green", "This monitor itself (Start with Windows)"));
+            }
+            else
+            {
+                var sig = Signature(path);
+                signer = sig.Signer;
+                if (sig.Status == "Valid") baseLevel = "Green";
+                else if (Under(path, WindowsAppsRoot)) { baseLevel = "Green"; signer = "Microsoft Store package"; }
+                else if (sig.Status != "HashMismatch" && IsUserTrusted(path))
+                {
+                    baseLevel = "Green"; signer = "Trusted by you (file hash matches)";
+                    reasons.Add(new Reason("Green", "Not signed, but you marked this exact file as trusted"));
+                }
+                else if (sig.Status == "HashMismatch")
+                {
+                    baseLevel = "Orange";
+                    reasons.Add(new Reason("Red", "Starts automatically, and its digital signature is BROKEN - the file was modified after it was signed"));
+                }
+                else if (sig.Status == "Revoked")
+                {
+                    baseLevel = "Orange";
+                    reasons.Add(new Reason("Red", "Starts automatically, and its signing certificate was REVOKED or is blocked by Windows - often a stolen certificate used by malware"));
+                }
+                else
+                {
+                    baseLevel = "Orange";
+                    reasons.Add(new Reason("Orange", "Starts automatically, but the program is not digitally signed (" + sig.Status + ")"));
+                }
+
+                if (baseLevel != "Green")
+                {
+                    var scan = FileScan(path);
+                    var apis = scan.Imports.Concat(scan.Strings).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+                    if (apis.Count > 0)
+                        reasons.Add(new Reason("Red", "UNSIGNED program that starts automatically and can create hidden desktops (" + string.Join(", ", apis) + ") - core HVNC capability"));
+                    if (Under(path, WritableRoots))
+                        reasons.Add(new Reason("Orange", "Lives in a user-writable folder (AppData / Temp / Downloads / ProgramData / Desktop) - where loaders hide"));
+                }
+                if (_intel.FileCount > 0)
+                {
+                    var hit = _intel.MatchFile(IntelHash(path));
+                    if (hit != null)
+                    {
+                        reasons.AddRange(FileHitReasons(hit));
+                        threat = hit.Describe(); threatLevel = hit.Level;
+                    }
+                }
+            }
+            if (t != null && t.Inline)
+                reasons.Add(new Reason("Orange", "Runs " + t.Host + " with code written into the entry instead of a program file - a way to hide a loader"));
+            else if (t?.Host != null && !string.Equals(t.Host, System.IO.Path.GetFileName(path), StringComparison.OrdinalIgnoreCase))
+                reasons.Add(new Reason("Info", "Started through " + t.Host, true));
+
+            string level = MaxLevel(reasons, baseLevel);
+            Format(reasons, level, signer, out string summary, out string text);
+            return new Item
+            {
+                Key = "S|" + e.Location + "|" + e.Name + "|" + e.Command, Category = "Startup", Level = level,
+                Process = e.Name, Path = path, Signer = signer, Location = e.Location, CommandLine = e.Command,
+                Summary = summary, Reasons = text, Threat = threat, ThreatLevel = threatLevel
+            };
+        }
+
+        /// <summary>The same AntiHVNC.exe file as the running monitor (its own Start with Windows task).</summary>
+        private bool IsSelfFile(string path)
+        {
+            if (!string.Equals(System.IO.Path.GetFileName(path), System.IO.Path.GetFileName(SelfPath), StringComparison.OrdinalIgnoreCase)) return false;
+            if (_selfHash == null) _selfHash = FileHash(SelfPath);
+            return _selfHash.Length > 0 && string.Equals(FileHash(path), _selfHash, StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>Used by tests and by the update button to swap in a freshly downloaded list.</summary>
         public void SetIntel(ThreatIntel intel)
         {
@@ -1156,7 +1281,9 @@ namespace AntiHvnc
             // 6b. loaded drivers against LOLDrivers (every ~20 scans, and right after the threat data changed)
             if (_tick % 20 == 1 || !ReferenceEquals(_driverIntel, _intel)) UpdateDrivers();
             snap.Processes.AddRange(_driverItems);
-            snap.KnownBadFiles = snap.Processes.Count(p => p.Threat != null);
+            // 6c. programs that start automatically (Run keys, Startup folders, scheduled tasks, services)
+            snap.Startup.AddRange(GetStartupItems());
+            snap.KnownBadFiles = snap.Processes.Count(p => p.Threat != null) + snap.Startup.Count(p => p.Threat != null);
 
             // 7. connections
             snap.Connections.AddRange(GetConnections(procIndex));
@@ -1196,17 +1323,19 @@ namespace AntiHvnc
                 }
             }
             snap.HiddenDesktops = snap.Desktops.Count(d => d.Level == "Red");
+            snap.StartupRed = snap.Startup.Count(i => i.Level == "Red");
+            snap.StartupOrange = snap.Startup.Count(i => i.Level == "Orange");
 
-            int redTotal = snap.ProcRed + snap.ConnRed + snap.HiddenDesktops;
-            int orangeTotal = snap.ProcOrange + snap.ConnOrange;
+            int redTotal = snap.ProcRed + snap.ConnRed + snap.HiddenDesktops + snap.StartupRed;
+            int orangeTotal = snap.ProcOrange + snap.ConnOrange + snap.StartupOrange;
             if (redTotal > 0) { snap.Health = "Red"; snap.Headline = "DANGER - suspicious activity found"; }
             else if (orangeTotal > 0) { snap.Health = "Orange"; snap.Headline = "ATTENTION - some programs are unknown"; }
             else { snap.Health = "Green"; snap.Headline = "OK - no signs of HVNC or unknown remote access"; }
 
             snap.Subline = string.Join("   |   ",
                 snap.HiddenDesktops + " hidden desktop(s)",
-                (snap.ProcRed + snap.ConnRed) + " suspicious",
-                (snap.ProcOrange + snap.ConnOrange) + " unknown",
+                (snap.ProcRed + snap.ConnRed + snap.StartupRed) + " suspicious",
+                (snap.ProcOrange + snap.ConnOrange + snap.StartupOrange) + " unknown",
                 snap.Web443 + " connections on 443 (" + snap.Web443Trusted + " trusted)",
                 snap.RemoteAccess + " remote-access");
             if (snap.KnownBadFiles > 0)
@@ -1220,7 +1349,7 @@ namespace AntiHvnc
             ReportShortLived(snap, staticBefore, newStatic);
 
             // 9. events for anything that newly became orange or red
-            foreach (var it in snap.Desktops.Concat(snap.Processes).Concat(snap.Connections))
+            foreach (var it in snap.Desktops.Concat(snap.Processes).Concat(snap.Connections).Concat(snap.Startup))
             {
                 if (it.Level != "Red" && it.Level != "Orange") continue;
                 string ek = it.Category == "Connection" ? "C|" + it.Pid + "|" + it.Port + "|" + it.Direction : it.Key;
@@ -1232,6 +1361,7 @@ namespace AntiHvnc
                     {
                         case "Desktop": msg = "Hidden desktop '" + it.Process + "': " + it.Summary; break;
                         case "Driver": msg = "Driver " + it.Process + " (" + it.Path + "): " + it.Summary; break;
+                        case "Startup": msg = "Starts automatically - " + it.Location + " '" + it.Process + "': " + it.Summary; break;
                         case "Connection": msg = it.Process + " (PID " + it.Pid + ") " + it.Direction.ToLowerInvariant() + " " + it.ServiceText + " " + it.Remote + ": " + it.Summary; break;
                         default: msg = it.Process + " (PID " + it.Pid + "): " + it.Summary; break;
                     }

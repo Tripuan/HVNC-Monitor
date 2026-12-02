@@ -25,6 +25,7 @@ namespace AntiHvnc
         private readonly ObservableCollection<Item> _colNet = new ObservableCollection<Item>();
         private readonly ObservableCollection<Item> _colProc = new ObservableCollection<Item>();
         private readonly ObservableCollection<Item> _colDesk = new ObservableCollection<Item>();
+        private readonly ObservableCollection<Item> _colStart = new ObservableCollection<Item>();
         private readonly ObservableCollection<EventItem> _colEvt = new ObservableCollection<EventItem>();
         private readonly List<ICollectionView> _views = new List<ICollectionView>();
 
@@ -38,7 +39,7 @@ namespace AntiHvnc
             public Func<Item, bool> Match;
             public Func<Snapshot, int> Tab;   // which tab to open
         }
-        private const int TabNetIdx = 0, TabProcIdx = 1, TabDeskIdx = 2;
+        private const int TabNetIdx = 0, TabProcIdx = 1, TabDeskIdx = 2, TabStartIdx = 3, TabEventsIdx = 4;
         private Dictionary<Border, TileFilter> _tileFilters;
         private Border _activeTile;
         private string _selKey;
@@ -73,16 +74,19 @@ namespace AntiHvnc
             _views.Add(SetView(_colNet, GridNet, true));
             _views.Add(SetView(_colProc, GridProc, true));
             _views.Add(SetView(_colDesk, GridDesk, true));
+            _views.Add(SetView(_colStart, GridStartup, true));
             _views.Add(SetView(_colEvt, GridEvents, false));
 
-            foreach (var g in new[] { GridNet, GridProc, GridDesk, GridEvents })
+            foreach (var g in new[] { GridNet, GridProc, GridDesk, GridStartup, GridEvents })
                 g.SelectionChanged += (s, e) => { if (((DataGrid)s).SelectedItem != null) SetSelected(((DataGrid)s).SelectedItem); };
 
             _tileFilters = new Dictionary<Border, TileFilter>
             {
                 [T1] = new TileFilter { Label = "Hidden desktops", Tab = s => TabDeskIdx,
                     Match = i => i.Category == "Desktop" && i.Level == "Red" },
-                [T2] = new TileFilter { Label = "Suspicious", Tab = s => s != null && s.ProcRed == 0 && s.ConnRed > 0 ? TabNetIdx : TabProcIdx,
+                [T2] = new TileFilter { Label = "Suspicious",
+                    Tab = s => s != null && s.ProcRed == 0 && s.ConnRed > 0 ? TabNetIdx
+                             : s != null && s.ProcRed == 0 && s.StartupRed > 0 ? TabStartIdx : TabProcIdx,
                     Match = i => i.Level == "Red" },
                 [T3] = new TileFilter { Label = "Unknown programs", Tab = s => TabProcIdx,
                     Match = i => i.Category == "Process" && i.Level == "Orange" },
@@ -187,7 +191,7 @@ namespace AntiHvnc
             catch (Exception) { _tray = null; return; }   // no tray: closing the window simply exits, as before
 
             _tray.OpenRequested += ShowFromTray;
-            _tray.NotificationClicked += () => { ShowFromTray(); Tabs.SelectedIndex = 3; };   // Alerts timeline
+            _tray.NotificationClicked += () => { ShowFromTray(); Tabs.SelectedIndex = TabEventsIdx; };
             _tray.ScanRequested += RequestScan;
             _tray.PauseRequested += TogglePause;
             _tray.SettingsRequested += () => { ShowFromTray(); OpenSettings(); };
@@ -398,7 +402,7 @@ namespace AntiHvnc
         private void RestoreSelection()
         {
             if (_selKey == null) return;
-            foreach (var (grid, col) in new[] { (GridNet, _colNet), (GridProc, _colProc), (GridDesk, _colDesk) })
+            foreach (var (grid, col) in new[] { (GridNet, _colNet), (GridProc, _colProc), (GridDesk, _colDesk), (GridStartup, _colStart) })
             {
                 if (!grid.IsVisible) continue;
                 if (grid.SelectedItem is Item cur && cur.Key == _selKey) { DetailsBox.Text = cur.Details; return; }
@@ -413,6 +417,7 @@ namespace AntiHvnc
             UiSync.Sync(_colNet, s.Connections);
             UiSync.Sync(_colProc, s.Processes);
             UiSync.Sync(_colDesk, s.Desktops);
+            UiSync.Sync(_colStart, s.Startup);
             if (s.Events.Count > 0) UiSync.Prepend(_colEvt, s.Events, 2000);
             RestoreSelection();
 
@@ -588,7 +593,7 @@ namespace AntiHvnc
             if (_selected is Item sel && sel.Level == "Red") return sel;
             var s = _lastSnap;
             if (s == null) return null;
-            return s.Desktops.Concat(s.Processes).Concat(s.Connections).FirstOrDefault(i => i.Level == "Red");
+            return s.Desktops.Concat(s.Processes).Concat(s.Connections).Concat(s.Startup).FirstOrDefault(i => i.Level == "Red");
         }
 
         private void OpenGuide(Item item)
@@ -685,7 +690,7 @@ namespace AntiHvnc
     {
         public static void WriteCsv(string file, Snapshot snap)
         {
-            var rows = snap.Desktops.Concat(snap.Connections).Concat(snap.Processes).OrderBy(i => i.LevelRank).ToList();
+            var rows = snap.Desktops.Concat(snap.Connections).Concat(snap.Processes).Concat(snap.Startup).OrderBy(i => i.LevelRank).ToList();
             var sb = new StringBuilder();
             sb.AppendLine("\"Category\",\"Status\",\"Program\",\"PID\",\"Direction\",\"Service\",\"Local\",\"Remote\",\"RemoteHost\",\"Connections\",\"SignedBy\",\"StartedBy\",\"Path\",\"Why\",\"AllReasons\",\"CommandLine\",\"KnownThreat\"");
             foreach (var i in rows)
