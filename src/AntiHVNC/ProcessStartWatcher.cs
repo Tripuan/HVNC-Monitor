@@ -45,6 +45,11 @@ namespace AntiHvnc
         private readonly List<ProcessStart> _records = new List<ProcessStart>();
         private readonly Dictionary<int, ProcessStart> _alive = new Dictionary<int, ProcessStart>();
         private readonly Func<string, bool?> _signedCheck;
+        // signature checks run on their own thread: WinVerifyTrust can take a while, and a slow check inside the
+        // poll would let sub-second loaders slip through between two polls
+        private readonly System.Collections.Concurrent.BlockingCollection<ProcessStart> _toCheck =
+            new System.Collections.Concurrent.BlockingCollection<ProcessStart>(new System.Collections.Concurrent.ConcurrentQueue<ProcessStart>(), 10000);
+        private Thread _checker;
         private Thread _thread;
         private volatile bool _stop;
         private ManagementEventWatcher _trace;
@@ -58,6 +63,25 @@ namespace AntiHvnc
 
         public void Start(bool tryStartEvents)
         {
+            if (_signedCheck != null)
+            {
+                _checker = new Thread(() =>
+                {
+                    try
+                    {
+                        foreach (var rec in _toCheck.GetConsumingEnumerable())
+                        {
+                            bool? signed = null;
+                            try { signed = _signedCheck(rec.Path); } catch (Exception) { }
+                            lock (_lock) rec.SignedAtStart = signed;
+                        }
+                    }
+                    catch (ObjectDisposedException) { }
+                    catch (InvalidOperationException) { }
+                // normal priority: a backlog would let a loader delete its file before its signature is checked
+                }) { IsBackground = true, Name = "HVNC signature checks", Priority = ThreadPriority.Normal };
+                _checker.Start();
+            }
             Poll(initial: true);
             if (tryStartEvents) StartTrace();
             _thread = new Thread(() =>
@@ -67,7 +91,9 @@ namespace AntiHvnc
                     Thread.Sleep(PollMs);
                     try { Poll(initial: false); } catch (Exception) { }
                 }
-            }) { IsBackground = true, Name = "HVNC process-start watcher", Priority = ThreadPriority.BelowNormal };
+            // above normal: each poll is tiny (one snapshot, details only for new PIDs), but under load a low-priority
+            // thread can be held back long enough for a sub-second loader to exit before its path is read
+            }) { IsBackground = true, Name = "HVNC process-start watcher", Priority = ThreadPriority.AboveNormal };
             _thread.Start();
         }
 
@@ -130,17 +156,16 @@ namespace AntiHvnc
         private void Add(Native.RawProcess p, bool initial)
         {
             var seen = DateTime.UtcNow;
-            Native.FillDetails(p);   // outside the lock: it opens the process
-            bool? signed = null;
-            if (!initial && !string.IsNullOrEmpty(p.Path) && _signedCheck != null)
-            {
-                try { signed = _signedCheck(p.Path); } catch (Exception) { }
-            }
+            Native.FillDetails(p);   // outside the lock: it opens the process (fast; the slow signature check is queued)
             var rec = new ProcessStart
             {
                 Pid = p.Pid, ParentPid = p.ParentPid, Name = p.Name, Path = p.Path, CommandLine = p.CommandLine,
-                Created = p.Created, SeenUtc = seen, Initial = initial, SignedAtStart = signed
+                Created = p.Created, SeenUtc = seen, Initial = initial
             };
+            if (!initial && !string.IsNullOrEmpty(p.Path) && _signedCheck != null && !_toCheck.IsAddingCompleted)
+            {
+                try { _toCheck.TryAdd(rec); } catch (InvalidOperationException) { }
+            }
             lock (_lock)
             {
                 // a PID seen again with a different start time is a new process that reused the number
@@ -229,7 +254,9 @@ namespace AntiHvnc
             try { trace?.Stop(); } catch (Exception) { }
             try { trace?.Dispose(); } catch (Exception) { }
             UsingStartEvents = false;
+            try { _toCheck.CompleteAdding(); } catch (Exception) { }
             try { _thread?.Join(2000); } catch (Exception) { }
+            try { _checker?.Join(2000); } catch (Exception) { }
         }
     }
 }

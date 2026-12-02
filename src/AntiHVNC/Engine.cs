@@ -537,7 +537,8 @@ namespace AntiHvnc
         {
             if (_watcher != null) return;
             // remember the signature of programs from user folders while their file still exists (loaders delete themselves)
-            var w = new ProcessStartWatcher(path => Under(path, WritableRoots) ? Signature(path).Status == "Valid" : (bool?)null);
+            // (a file already gone counts as unknown, not unsigned: the check runs a moment after the start)
+            var w = new ProcessStartWatcher(path => !Under(path, WritableRoots) || !File.Exists(path) ? (bool?)null : Signature(path).Status == "Valid");
             try
             {
                 w.Start(tryStartEvents: IsAdmin);
@@ -596,6 +597,8 @@ namespace AntiHvnc
         private void UpdateModules(IEnumerable<ProcStatic> targets)
         {
             var result = new Dictionary<string, List<string>>();
+            var memory = new Dictionary<string, List<Native.HiddenImage>>();
+            var incomplete = new HashSet<string>();
             foreach (var t in targets)
             {
                 var bad = new List<string>();
@@ -616,8 +619,51 @@ namespace AntiHvnc
                 }
                 catch { }
                 result[t.Key] = bad;
+
+                // program images in memory with no file behind them (reflective injection / manual mapping)
+                try
+                {
+                    // unreadable (protected / not admin): nothing to report
+                    var hidden = Native.FindHiddenImages(t.Pid, out string memError);
+                    if (hidden.Count > 0) memory[t.Key] = hidden;
+                    if (memError == Native.TooFragmented) incomplete.Add(t.Key);
+                }
+                catch { }
             }
             _modules = result;
+            _hiddenImages = memory;
+            _memoryIncomplete = incomplete;
+        }
+
+        private Dictionary<string, List<Native.HiddenImage>> _hiddenImages = new Dictionary<string, List<Native.HiddenImage>>();
+        private HashSet<string> _memoryIncomplete = new HashSet<string>();
+
+        /// <summary>
+        /// A program image in memory with no file is Red only with a second sign: some of it is writable AND executable
+        /// (classic injection), or the process has another Red finding. Otherwise Orange: some security / EDR,
+        /// anti-cheat, accessibility and copy-protection tools map images like this too - and they stay mapped, so
+        /// "still there later" is deliberately NOT a reason to turn red.
+        /// </summary>
+        public static string HiddenImageLevel(bool writableAndExecutable, bool otherRedFinding) =>
+            writableAndExecutable || otherRedFinding ? "Red" : "Orange";
+
+        /// <summary>Reasons for program images found in memory without a file (at most 3 listed, then a count).</summary>
+        internal static IEnumerable<Tuple<string, string>> HiddenImageReasons(string processName, IList<Native.HiddenImage> images, bool otherRedFinding)
+        {
+            foreach (var img in images.Take(3))
+            {
+                string level = HiddenImageLevel(img.WritableAndExecutable, otherRedFinding);
+                string where = " inside " + processName + ": a program image at 0x" + img.Address.ToString("X") + " (" +
+                               Math.Max(1, img.ExecutableBytes / 1024) + " KB, " + img.Protection + ")";
+                yield return Tuple.Create(level, level == "Red"
+                    ? "Program code is running from memory that belongs to NO file" + where +
+                      " - the footprint of injected code (reflective DLL injection), how HVNC modules get into browsers"
+                    : "Program code in memory that belongs to no file" + where +
+                      " - often injected code, but some security, anti-cheat, accessibility and copy-protection tools do this too; check which security software is installed");
+            }
+            if (images.Count > 3)
+                yield return Tuple.Create(images.Skip(3).Any(i => HiddenImageLevel(i.WritableAndExecutable, otherRedFinding) == "Red") ? "Red" : "Orange",
+                                          "... and " + (images.Count - 3) + " more program image(s) without a file in " + processName);
         }
 
         // ------------------------------------------------------------------ desktops
@@ -1020,6 +1066,15 @@ namespace AntiHvnc
                         var dllHit = fileIntel ? _intel.MatchFile(IntelHash(m)) : null;
                         if (dllHit != null) reasons.AddRange(FileHitReasons(dllHit, "Loaded DLL " + System.IO.Path.GetFileName(m) + ": "));
                     }
+                if (_hiddenImages.TryGetValue(s.Key, out var hiddenImgs))
+                {
+                    bool otherRed = reasons.Any(r => r.S == "Red");
+                    foreach (var mem in HiddenImageReasons(s.Name, hiddenImgs, otherRed))
+                        reasons.Add(new Reason(mem.Item1, mem.Item2));
+                }
+                if (_memoryIncomplete.Contains(s.Key))
+                    reasons.Add(new Reason("Orange", "The memory of " + s.Name + " could not be checked completely for injected code (" +
+                                                     Native.TooFragmented + ") - unusual; malware can do this to hide"));
 
                 // the program file itself is on the known-malware list (MalwareBazaar fingerprint)
                 ThreatIntel.Hit fileHit = fileIntel ? _intel.MatchFile(IntelHash(s.Path)) : null;
