@@ -598,6 +598,7 @@ namespace AntiHvnc
         {
             var result = new Dictionary<string, List<string>>();
             var memory = new Dictionary<string, List<Native.HiddenImage>>();
+            var incomplete = new HashSet<string>();
             foreach (var t in targets)
             {
                 var bad = new List<string>();
@@ -622,26 +623,51 @@ namespace AntiHvnc
                 // program images in memory with no file behind them (reflective injection / manual mapping)
                 try
                 {
-                    var hidden = Native.FindHiddenImages(t.Pid, out _);   // unreadable (protected / not admin): nothing to report
+                    // unreadable (protected / not admin): nothing to report
+                    var hidden = Native.FindHiddenImages(t.Pid, out string memError);
                     if (hidden.Count > 0) memory[t.Key] = hidden;
+                    if (memError == Native.TooFragmented) incomplete.Add(t.Key);
                 }
                 catch { }
             }
             _modules = result;
+            // remember what the previous check found: an image that is still there ~30 s later is corroboration
+            _hiddenSeenBefore = new HashSet<string>(_hiddenImages.SelectMany(kv => kv.Value.Select(i => kv.Key + "|" + i.Address)));
             _hiddenImages = memory;
+            _memoryIncomplete = incomplete;
         }
 
         private Dictionary<string, List<Native.HiddenImage>> _hiddenImages = new Dictionary<string, List<Native.HiddenImage>>();
+        private HashSet<string> _hiddenSeenBefore = new HashSet<string>();
+        private HashSet<string> _memoryIncomplete = new HashSet<string>();
 
-        /// <summary>Red reasons for program images found in memory without a file (at most 3 listed, then a count).</summary>
-        internal static IEnumerable<string> HiddenImageReasons(string processName, IList<Native.HiddenImage> images)
+        /// <summary>
+        /// A program image in memory with no file is Red only with a second sign: some of it is writable AND executable
+        /// (classic injection), it was already there at the previous check (~30 s earlier), or the process has another
+        /// Red finding. Otherwise Orange: some security, anti-cheat, accessibility and copy-protection tools map images
+        /// like this too.
+        /// </summary>
+        public static string HiddenImageLevel(bool writableAndExecutable, bool seenInEarlierCheck, bool otherRedFinding) =>
+            writableAndExecutable || seenInEarlierCheck || otherRedFinding ? "Red" : "Orange";
+
+        /// <summary>Reasons for program images found in memory without a file (at most 3 listed, then a count).</summary>
+        internal static IEnumerable<Tuple<string, string>> HiddenImageReasons(string processName, IList<Native.HiddenImage> images,
+                                                                             Func<Native.HiddenImage, bool> seenBefore, bool otherRedFinding)
         {
             foreach (var img in images.Take(3))
-                yield return "Program code is running from memory that belongs to NO file inside " + processName +
-                             ": a hidden program image at 0x" + img.Address.ToString("X") + " (" + Math.Max(1, img.ExecutableBytes / 1024) +
-                             " KB, " + img.Protection + ") - the footprint of injected code (reflective DLL injection), how HVNC modules get into browsers";
+            {
+                string level = HiddenImageLevel(img.WritableAndExecutable, seenBefore(img), otherRedFinding);
+                string where = " inside " + processName + ": a program image at 0x" + img.Address.ToString("X") + " (" +
+                               Math.Max(1, img.ExecutableBytes / 1024) + " KB, " + img.Protection + ")";
+                yield return Tuple.Create(level, level == "Red"
+                    ? "Program code is running from memory that belongs to NO file" + where +
+                      " - the footprint of injected code (reflective DLL injection), how HVNC modules get into browsers"
+                    : "Program code in memory that belongs to no file" + where +
+                      " - often injected code, but some security, anti-cheat, accessibility and copy-protection tools do this too; it turns red if it stays or other signs appear");
+            }
             if (images.Count > 3)
-                yield return "... and " + (images.Count - 3) + " more hidden program image(s) in " + processName;
+                yield return Tuple.Create(images.Skip(3).Any(i => HiddenImageLevel(i.WritableAndExecutable, seenBefore(i), otherRedFinding) == "Red") ? "Red" : "Orange",
+                                          "... and " + (images.Count - 3) + " more program image(s) without a file in " + processName);
         }
 
         // ------------------------------------------------------------------ desktops
@@ -1045,8 +1071,15 @@ namespace AntiHvnc
                         if (dllHit != null) reasons.AddRange(FileHitReasons(dllHit, "Loaded DLL " + System.IO.Path.GetFileName(m) + ": "));
                     }
                 if (_hiddenImages.TryGetValue(s.Key, out var hiddenImgs))
-                    foreach (var memText in HiddenImageReasons(s.Name, hiddenImgs))
-                        reasons.Add(new Reason("Red", memText));
+                {
+                    bool otherRed = reasons.Any(r => r.S == "Red");
+                    string procKey = s.Key;
+                    foreach (var mem in HiddenImageReasons(s.Name, hiddenImgs, img => _hiddenSeenBefore.Contains(procKey + "|" + img.Address), otherRed))
+                        reasons.Add(new Reason(mem.Item1, mem.Item2));
+                }
+                if (_memoryIncomplete.Contains(s.Key))
+                    reasons.Add(new Reason("Orange", "The memory of " + s.Name + " could not be checked completely for injected code (" +
+                                                     Native.TooFragmented + ") - unusual; malware can do this to hide"));
 
                 // the program file itself is on the known-malware list (MalwareBazaar fingerprint)
                 ThreatIntel.Hit fileHit = fileIntel ? _intel.MatchFile(IntelHash(s.Path)) : null;

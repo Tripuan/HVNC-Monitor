@@ -78,7 +78,8 @@ namespace AntiHvnc
                     }
                     catch (ObjectDisposedException) { }
                     catch (InvalidOperationException) { }
-                }) { IsBackground = true, Name = "HVNC signature checks", Priority = ThreadPriority.BelowNormal };
+                // normal priority: a backlog would let a loader delete its file before its signature is checked
+                }) { IsBackground = true, Name = "HVNC signature checks", Priority = ThreadPriority.Normal };
                 _checker.Start();
             }
             Poll(initial: true);

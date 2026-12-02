@@ -128,6 +128,29 @@ namespace AntiHvnc.Tests
         }
 
         [Fact]
+        public void SignatureCheckRunsInTheBackgroundAndIsRecorded()
+        {
+            int checks = 0;
+            using (var w = new ProcessStartWatcher(path => { Interlocked.Increment(ref checks); Thread.Sleep(300); return false; }))
+            {
+                w.Start(tryStartEvents: false);
+                int child;
+                using (var p = Process.Start(new ProcessStartInfo(Ping(), "-n 2 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true }))
+                {
+                    child = p.Id;
+                    p.WaitForExit(10000);
+                }
+                var seen = new List<ProcessStart>();
+                // the slow (300 ms) check must not stop the poll from seeing the exit, and its result lands on the record
+                var rec = WaitFor(() => { seen.AddRange(w.TakeExited()); return seen.FirstOrDefault(r => r.Pid == child && r.SignedAtStart.HasValue); },
+                                  TimeSpan.FromSeconds(10));
+                Assert.NotNull(rec);
+                Assert.False(rec.SignedAtStart.Value);
+                Assert.True(checks >= 1);
+            }
+        }
+
+        [Fact]
         public void EngineReportsAShortLivedUnsignedProgramInTheTimeline()
         {
             var dir = TestDirs.New();

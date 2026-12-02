@@ -206,6 +206,7 @@ namespace AntiHvnc
         // =====================================================================
         // MEMORY_BASIC_INFORMATION (winnt.h). x64 layout: 2 pointers, DWORD AllocationProtect, WORD PartitionId
         // (+2 padding), SIZE_T RegionSize, DWORD State, DWORD Protect, DWORD Type (+4 padding) = 48 bytes.
+        // x64 ONLY: PartitionId exists only in the _WIN64 struct. Both projects build PlatformTarget x64.
         [StructLayout(LayoutKind.Sequential)]
         private struct MEMORY_BASIC_INFORMATION
         {
@@ -268,7 +269,12 @@ namespace AntiHvnc
             public long Address;           // allocation base (where the PE header is)
             public long ExecutableBytes;   // executable bytes in that allocation
             public string Protection;      // most permissive executable protection seen
+            /// <summary>Some of it is writable AND executable at once - classic injection, rare in legitimate code.</summary>
+            public bool WritableAndExecutable;
         }
+
+        /// <summary>Text of the error when a process's address space has more regions than one walk checks.</summary>
+        public const string TooFragmented = "address space too fragmented to check completely";
 
         private const int MaxRegions = 200000;   // safety limit for one process's address space walk
 
@@ -291,11 +297,12 @@ namespace AntiHvnc
                 var exec = new Dictionary<long, HiddenImage>();
                 var mbiSize = (UIntPtr)Marshal.SizeOf<MEMORY_BASIC_INFORMATION>();
                 long addr = 0;
+                bool finished = false;
                 for (int i = 0; i < MaxRegions; i++)
                 {
-                    if (VirtualQueryEx(h, new IntPtr(addr), out var mbi, mbiSize) == UIntPtr.Zero) break;   // end of the address space
+                    if (VirtualQueryEx(h, new IntPtr(addr), out var mbi, mbiSize) == UIntPtr.Zero) { finished = true; break; }   // end of the address space
                     long size = (long)mbi.RegionSize.ToUInt64();
-                    if (size <= 0) break;
+                    if (size <= 0) { finished = true; break; }
                     if (mbi.State == MEM_COMMIT && (mbi.Type == MEM_PRIVATE || mbi.Type == MEM_MAPPED) &&
                         (mbi.Protect & PAGE_GUARD) == 0 && IsExecutable(mbi.Protect))
                     {
@@ -303,12 +310,18 @@ namespace AntiHvnc
                         if (!exec.TryGetValue(ab, out var img))
                             exec[ab] = img = new HiddenImage { Address = ab, Protection = ProtectText(mbi.Protect) };
                         img.ExecutableBytes += size;
-                        if ((mbi.Protect & 0xFF) == PAGE_EXECUTE_READWRITE) img.Protection = ProtectText(mbi.Protect);
+                        if ((mbi.Protect & 0xFF) == PAGE_EXECUTE_READWRITE)
+                        {
+                            img.Protection = ProtectText(mbi.Protect);
+                            img.WritableAndExecutable = true;
+                        }
                     }
                     long next = mbi.BaseAddress.ToInt64() + size;
-                    if (next <= addr) break;
+                    if (next <= addr) { finished = true; break; }
                     addr = next;
                 }
+                // malware could pad the address space to push its image past the limit: say so instead of looking clean
+                if (!finished) error = TooFragmented;
 
                 // pass 2: does the allocation start with a PE header?
                 var buf = new byte[0x1000];
