@@ -57,12 +57,19 @@ namespace AntiHvnc
             @"(?:""([^""]+?\.(?:dll|exe|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|cpl|ocx))""|([^\s"",]+?\.(?:dll|exe|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|cpl|ocx))(?=[\s,]|$))",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        /// <summary>Longest wait for the scheduled-task list (and for the services query).</summary>
+        internal static readonly TimeSpan TaskReadLimit = TimeSpan.FromSeconds(20);
+
         public static List<StartupEntry> Collect()
         {
             var list = new List<StartupEntry>();
             try { ReadRunKeys(list); } catch (Exception) { }
             try { ReadStartupFolders(list); } catch (Exception) { }
-            try { ReadScheduledTasks(list); } catch (Exception) { }
+            // Task Scheduler can be slow on PCs with very many tasks: don't let it hold up the scan (the first scan and
+            // --report wait for this). After the time limit the tasks are left out of this round; the next refresh tries again.
+            var tasks = new List<StartupEntry>();
+            var read = System.Threading.Tasks.Task.Run(() => { try { ReadScheduledTasks(tasks); } catch (Exception) { } });
+            if (read.Wait(TaskReadLimit)) list.AddRange(tasks);
             try { ReadServices(list); } catch (Exception) { }
             return list.GroupBy(e => e.Location + "|" + e.Name + "|" + e.Command, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
         }
@@ -229,7 +236,8 @@ namespace AntiHvnc
 
         private static void ReadServices(List<StartupEntry> list)
         {
-            using (var q = new ManagementObjectSearcher("SELECT Name, PathName FROM Win32_Service WHERE StartMode = 'Auto'"))
+            using (var q = new ManagementObjectSearcher("SELECT Name, PathName FROM Win32_Service WHERE StartMode = 'Auto'")
+                   { Options = new EnumerationOptions { Timeout = TaskReadLimit, ReturnImmediately = true } })
             using (var res = q.Get())
                 foreach (ManagementObject o in res)
                     using (o)

@@ -183,6 +183,69 @@ namespace AntiHvnc.Tests
             finally { TestDirs.Delete(dir); }
         }
 
+        /// <summary>A temporary unsigned "program" file with the given text, in %TEMP% (a user-writable folder).</summary>
+        private static string TempProgram(string content)
+        {
+            string exe = Path.Combine(Path.GetTempPath(), "hvnc-startup-test-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.WriteAllText(exe, content);
+            return exe;
+        }
+
+        [Fact]
+        public void UnsignedProgramThatCanCreateDesktopsIsRed()
+        {
+            var dir = TestDirs.New();
+            // the file scan looks for the API names in the file; a real PE is not needed for the red rule
+            string exe = TempProgram("test file that mentions CreateDesktopW and SetThreadDesktop");
+            try
+            {
+                var i = new Engine(dir).StartupItem(new StartupEntry { Location = "Run key (this user)", Name = "Test", Command = "\"" + exe + "\"" });
+                Assert.Equal("Red", i.Level);
+                Assert.Contains("starts automatically and can create hidden desktops", i.Reasons);
+            }
+            finally { File.Delete(exe); TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void FileOnTheThreatDataListIsRed()
+        {
+            var dir = TestDirs.New();
+            string exe = TempProgram("harmless test file " + Guid.NewGuid());
+            try
+            {
+                string sha;
+                using (var s = System.Security.Cryptography.SHA256.Create())
+                    sha = string.Concat(s.ComputeHash(File.ReadAllBytes(exe)).Select(b => b.ToString("x2")));
+                string json = @"{ ""format"": 1, ""generated"": ""2026-12-01T00:00:00Z"", ""sources"": [], ""servers"": [], ""domains"": [],
+                  ""files"": [ { ""sha256"": """ + sha + @""", ""name"": ""loader.exe"", ""family"": ""PureHVNC"", ""source"": ""MalwareBazaar"",
+                                 ""kind"": ""malware"", ""confidence"": 100, ""lastSeen"": null, ""ref"": null } ] }";
+                var engine = new Engine(dir);
+                engine.SetIntel(ThreatIntel.FromFiles(ThreatIntel.ParseFile(json)));
+                var i = engine.StartupItem(new StartupEntry { Location = "Run key (this user)", Name = "Test", Command = "\"" + exe + "\"" });
+                Assert.Equal("Red", i.Level);
+                Assert.NotNull(i.Threat);
+                Assert.Contains("PureHVNC", i.Reasons);
+            }
+            finally { File.Delete(exe); TestDirs.Delete(dir); }
+        }
+
+        [Fact]
+        public void TheSameFileTrustedByTheUserIsGreen()
+        {
+            var dir = TestDirs.New();
+            string exe = TempProgram("unsigned test program " + Guid.NewGuid());
+            try
+            {
+                var engine = new Engine(dir);
+                engine.AddUserTrust(exe);
+                engine.Scan();   // reads trusted.json
+                var i = engine.StartupItem(new StartupEntry { Location = "Run key (this user)", Name = "Test", Command = "\"" + exe + "\"" });
+                Assert.Equal("Green", i.Level);
+                Assert.StartsWith("Trusted by you", i.Signer);
+            }
+            finally { File.Delete(exe); TestDirs.Delete(dir); }
+        }
+
         [Fact]
         public void InlineScriptHostIsOrange()
         {
