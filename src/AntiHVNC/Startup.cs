@@ -50,6 +50,9 @@ namespace AntiHvnc
         private static readonly HashSet<string> ScriptHosts = new HashSet<string>(
             new[] { "mshta", "wscript", "cscript", "powershell", "pwsh" }, StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>cmd.exe given a command to run (/c, /k) rather than a batch file.</summary>
+        private static readonly Regex RxCmdInline = new Regex(@"(^|\s)/[ck]\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         private static readonly Regex RxPayload = new Regex(
             @"(?:""([^""]+?\.(?:dll|exe|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|cpl|ocx))""|([^\s"",]+?\.(?:dll|exe|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|cpl|ocx))(?=[\s,]|$))",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -232,6 +235,7 @@ namespace AntiHvnc
                 string payload = FindPayload(args, exists, systemDir);
                 if (payload != null) t.Path = payload;
                 else if (ScriptHosts.Contains(bn) && !string.IsNullOrWhiteSpace(args)) t.Inline = true;
+                else if (string.Equals(bn, "cmd", StringComparison.OrdinalIgnoreCase) && RxCmdInline.IsMatch(args ?? "")) t.Inline = true;
             }
             return t;
         }

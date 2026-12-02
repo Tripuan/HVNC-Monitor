@@ -426,6 +426,7 @@ $script:HE = @{
     PrevLevels   = @{}
     PrevHidden   = @{}
     StartupItems = $null
+    StartupTrust = 'none'
     Trust        = @{}
     TrustStamp   = 'none'
     Hash         = @{}
@@ -989,6 +990,7 @@ function Resolve-HvncStartupTarget([string]$Command) {
             if (-not $payload) { $payload = $first }
             if ($payload) { $t.Path = $payload }
             elseif ($script:HvncStartupScriptHosts -contains $bn -and -not [string]::IsNullOrWhiteSpace($cmdArgs)) { $t.Inline = $true }
+            elseif ($bn -eq 'cmd' -and $cmdArgs -match '(^|\s)/[ck]\s') { $t.Inline = $true }
         }
         return $t
     } catch { return $null }
@@ -1211,7 +1213,8 @@ function Invoke-HvncScan {
     foreach ($d in $desk.Items) { $snap.Desktops.Add($d) }
 
     # 7b. programs that start automatically (every ~30 scans; read-only)
-    if (-not $script:HE.StartupItems -or $script:HE.Tick % 30 -eq 1) {
+    if ($null -eq $script:HE.StartupItems -or $script:HE.Tick % 30 -eq 1 -or $script:HE.StartupTrust -ne $script:HE.TrustStamp) {
+        $script:HE.StartupTrust = $script:HE.TrustStamp
         $items = New-Object System.Collections.ArrayList
         foreach ($e in (Get-HvncStartupEntries)) { try { [void]$items.Add((Get-HvncStartupItem $e)) } catch {} }
         $script:HE.StartupItems = $items

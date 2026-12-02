@@ -325,7 +325,9 @@ try {
     }
 
     if ($Scenario -contains 'StartupEntry') {
-        # this user's Run key only (no Administrator needed); removed in the clean-up below
+        # this user's Run key only (no Administrator needed); the value is removed in the clean-up below
+        # (a fresh profile, e.g. a CI runner, may not have the key yet - create it, never overwrite it)
+        if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey | Out-Null }
         New-ItemProperty -Path $runKey -Name $runValue -Value "`"$simExe`" --seconds 1" -PropertyType String -Force | Out-Null
         Write-Host "  added Run value '$runValue' (this user) pointing to the test program"
         [void]$expect.Add("Startup tab: $runValue = SUSPICIOUS (unsigned program that starts automatically and can create hidden desktops)")

@@ -88,8 +88,9 @@ namespace AntiHvnc
                     Tab = s => s != null && s.ProcRed == 0 && s.ConnRed > 0 ? TabNetIdx
                              : s != null && s.ProcRed == 0 && s.StartupRed > 0 ? TabStartIdx : TabProcIdx,
                     Match = i => i.Level == "Red" },
-                [T3] = new TileFilter { Label = "Unknown programs", Tab = s => TabProcIdx,
-                    Match = i => i.Category == "Process" && i.Level == "Orange" },
+                [T3] = new TileFilter { Label = "Unknown programs",
+                    Tab = s => s != null && s.ProcOrange == 0 && s.StartupOrange > 0 ? TabStartIdx : TabProcIdx,
+                    Match = i => (i.Category == "Process" || i.Category == "Startup") && i.Level == "Orange" },
                 [T4] = new TileFilter { Label = "Port 443 connections", Tab = s => TabNetIdx,
                     Match = i => i.Category == "Connection" && i.Port == 443 },
                 [T5] = new TileFilter { Label = "Remote-access ports", Tab = s => TabNetIdx,
