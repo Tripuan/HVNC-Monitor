@@ -519,7 +519,7 @@ namespace AntiHvnc
             HealthTitle.Text = s.Headline;
             BtnWhatToDo.Visibility = s.Health == "Red" ? Visibility.Visible : Visibility.Collapsed;
             HealthSub.Text = s.Subline;
-            Title = "Anti-HVNC Monitor - " + s.Headline;
+            Title = "HVNC Monitor - " + s.Headline;
 
             if (s.HiddenDesktops > 0) SetTile(T1, T1N, T1S, s.HiddenDesktops, "Red", "HVNC sign - see the Desktops tab");
             else SetTile(T1, T1N, T1S, 0, "Green", "only normal desktops");
@@ -746,7 +746,7 @@ namespace AntiHvnc
         /// <summary>Owner for message boxes: the main window, or the guide while the main window is hidden in the tray.</summary>
         private Window DialogOwner => IsVisible || _guide == null ? this : (Window)_guide;
 
-        private void Message(string text) => MessageBox.Show(DialogOwner, text, "Anti-HVNC Monitor");
+        private void Message(string text) => MessageBox.Show(DialogOwner, text, "HVNC Monitor");
 
         // ------------------------------------------------------------------ self-test screenshot
         private static void SaveScreenshot(Window win, string file)

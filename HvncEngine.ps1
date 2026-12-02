@@ -1079,7 +1079,7 @@ function Get-HvncStartupItem($Entry) {
     } else {
         $self = Join-Path $engineDir 'AntiHVNC.exe'
         if ([IO.Path]::GetFileName($path) -eq 'AntiHVNC.exe' -and [IO.File]::Exists($self) -and (Get-HvncFileHash $path) -eq (Get-HvncFileHash $self)) {
-            $base = 'Green'; $signer = 'Anti-HVNC Monitor (this program)'
+            $base = 'Green'; $signer = 'HVNC Monitor (this program)'
             Add-HvncReason $reasons Green 'This monitor itself (Start with Windows)'
         } else {
             $sig = Get-HvncSignature $path

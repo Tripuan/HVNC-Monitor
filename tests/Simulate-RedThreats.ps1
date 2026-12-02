@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Harmless simulator that makes the Anti-HVNC Monitor show RED, so you can check that it works.
+    Harmless simulator that makes the HVNC Monitor show RED, so you can check that it works.
 
 .DESCRIPTION
     Nothing here is malware. It imitates the *signs* the monitor looks for and cleans up afterwards:

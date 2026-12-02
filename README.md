@@ -15,6 +15,7 @@ The monitor is one small program (`AntiHVNC.exe`, about 115 KB). It needs nothin
 by itself.
 
 > **Download:** [latest release](https://github.com/Tripuan/HVNC-Monitor/releases/latest): `AntiHVNC.exe` and its SHA256.
+> [Code signing policy](CODE_SIGNING.md) · [Uninstall](#uninstall)
 
 ---
 
@@ -239,6 +240,19 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 └── build.cmd                local build
 ```
 
+## Uninstall
+
+There is no installer: the monitor is one file plus the files it keeps next to it. To remove it completely:
+
+1. Open **Settings** (as Administrator, so every option can be changed) and untick **Start with Windows** and
+   **Also write alerts to the Windows Event Log**. This removes the scheduled task and the Event Log source.
+2. In **Settings > Blocked programs**, remove every block you no longer want (Windows Firewall rules named
+   "HVNC Monitor - block ...").
+3. Exit the monitor (tray icon > Exit) and delete its folder: `AntiHVNC.exe`, `trusted.json`, `settings.json`,
+   `intel.json` and `logs\`.
+
+Every system change the monitor can make is listed in the [code signing policy](CODE_SIGNING.md#changes-to-your-system).
+
 ## Limits
 
 - It detects **signs** of HVNC on the PC it runs on. It is not an antivirus, and it does not remove anything
@@ -250,12 +264,19 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 
 ## Contributing and security
 
-- What's planned next: [ROADMAP.md](ROADMAP.md) (two phases, each item tracked as an issue).
+- What's planned next: [ROADMAP.md](ROADMAP.md) (three phases, each item tracked as an issue).
 - Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). `main` is protected; changes go through a
   pull request with green CI.
 - Found a **false positive** or a missed detection? Open an issue with the matching template.
 - Found a **security problem** in the monitor itself? Please report it privately: see [SECURITY.md](SECURITY.md).
 - Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+(application in preparation: until it is accepted, releases are unsigned and list their SHA-256). Who may change and
+approve releases, what the monitor sends over the network and what it changes on your PC:
+[CODE_SIGNING.md](CODE_SIGNING.md).
 
 ## License
 
