@@ -1,8 +1,9 @@
 # Roadmap
 
-Two phases. **Phase 1** makes HVNC Monitor real protection: it runs all the time, tells you when something
-happens, and every detection is tested automatically. **Phase 2** adds the detections that catch what the current
-3-second snapshots miss.
+Three phases. **Phase 1** makes HVNC Monitor real protection: it runs all the time, tells you when something
+happens, and every detection is tested automatically. **Phase 2** adds the detections that catch what the
+3-second snapshots miss. **Phase 3** widens the coverage (hidden RDP, host names, code patterns) and makes the
+monitor easier to keep up to date and to read.
 
 Every item follows the same pipeline and the rules in [CLAUDE.md](CLAUDE.md) / [CONTRIBUTING.md](CONTRIBUTING.md):
 .NET Framework 4.8 with no NuGet in the app, read-only and offline by default, careful Red / Orange.
@@ -55,6 +56,23 @@ flowchart LR
 
 Progress: [Phase 1 milestone](https://github.com/Tripuan/HVNC-Monitor/milestone/1) · [Phase 2 milestone](https://github.com/Tripuan/HVNC-Monitor/milestone/2) · [all roadmap issues](https://github.com/Tripuan/HVNC-Monitor/issues?q=label%3Aroadmap)
 
+## Phase 3: wider coverage, easier upkeep (v1.6.0)
+
+Phases 1 and 2 are done (released up to v1.5.2); only code signing (1.6) is still open and waits on a certificate.
+
+| # | Item | What "done" means | Size |
+|---|---|---|---|
+| [3.1](https://github.com/Tripuan/HVNC-Monitor/issues/41) | **Hidden RDP signs** | Hidden RDP is the sibling of HVNC (an extra, invisible Remote Desktop session). RDP wrapper services or DLLs (RDPWrap and similar), a `termsrv.dll` whose signature is not valid, several sessions allowed at once, the accessibility backdoor (`sethc` / `utilman` / `osk` replaced, or an Image File Execution Options debugger for them) and recently added Remote Desktop / Administrator accounts. Red for the backdoor, a patched `termsrv.dll` and an unsigned wrapper; Orange for the rest. Both engines. | M |
+| [3.2](https://github.com/Tripuan/HVNC-Monitor/issues/42) | **Host names for connections** | As Administrator, an in-memory ETW session for the DNS client remembers name → IP answers for 30 minutes, so Network rows show names and threat-data domains match more often. No change to Windows' logs or settings. Exe only. | M |
+| [3.3](https://github.com/Tripuan/HVNC-Monitor/issues/43) | **Known HVNC code patterns** | A small, safe byte-pattern format shipped in the daily threat data, checked in **unsigned** programs only (never signed ones). Red on a match, with family and source. No native library, so the exe stays one file; bad or slow patterns are rejected on load. Exe only. | M |
+| [3.4](https://github.com/Tripuan/HVNC-Monitor/issues/44) | **Update check** | A **Check for updates** button and an optional daily check (off by default), compared with the latest GitHub release; download with SHA-256 check, replaced only after a confirmation. Trust list and settings kept. | S |
+| [3.5](https://github.com/Tripuan/HVNC-Monitor/issues/45) | **Russian user interface** | All texts in one place; English by default, Russian selectable in Settings. Reports and logs stay in English. | M |
+
+**Order:** 3.1 → 3.3 → 3.2 (strongest new signals first), then 3.4 and 3.5.
+**Release:** v1.6.0 when 3.1–3.3 are merged; 3.4 and 3.5 may follow in v1.6.x.
+
+---
+
 ## Rules for every item
 
 - Detections update `Engine.cs`, a test, the `HVNC-notes.md` table and `HvncEngine.ps1`. Checks that need
@@ -65,8 +83,6 @@ Progress: [Phase 1 milestone](https://github.com/Tripuan/HVNC-Monitor/milestone/
 
 ## Later / not planned now
 
-- YARA rules for HVNC code in unsigned programs (needs a native library next to the exe).
-- Host names from ETW DNS events (the DNS cache is often empty).
-- UI translations (Russian first).
+- Full YARA rules (needs a native library next to the exe; 3.3 covers the simple byte patterns without one).
 - macOS version (would need a shared core library first; see the discussion of 2026-12-01).
 - Out of scope: kernel-level self-protection and file-access monitoring (would need a driver).
