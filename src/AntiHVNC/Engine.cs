@@ -631,42 +631,38 @@ namespace AntiHvnc
                 catch { }
             }
             _modules = result;
-            // remember what the previous check found: an image that is still there ~30 s later is corroboration
-            _hiddenSeenBefore = new HashSet<string>(_hiddenImages.SelectMany(kv => kv.Value.Select(i => kv.Key + "|" + i.Address)));
             _hiddenImages = memory;
             _memoryIncomplete = incomplete;
         }
 
         private Dictionary<string, List<Native.HiddenImage>> _hiddenImages = new Dictionary<string, List<Native.HiddenImage>>();
-        private HashSet<string> _hiddenSeenBefore = new HashSet<string>();
         private HashSet<string> _memoryIncomplete = new HashSet<string>();
 
         /// <summary>
         /// A program image in memory with no file is Red only with a second sign: some of it is writable AND executable
-        /// (classic injection), it was already there at the previous check (~30 s earlier), or the process has another
-        /// Red finding. Otherwise Orange: some security, anti-cheat, accessibility and copy-protection tools map images
-        /// like this too.
+        /// (classic injection), or the process has another Red finding. Otherwise Orange: some security / EDR,
+        /// anti-cheat, accessibility and copy-protection tools map images like this too - and they stay mapped, so
+        /// "still there later" is deliberately NOT a reason to turn red.
         /// </summary>
-        public static string HiddenImageLevel(bool writableAndExecutable, bool seenInEarlierCheck, bool otherRedFinding) =>
-            writableAndExecutable || seenInEarlierCheck || otherRedFinding ? "Red" : "Orange";
+        public static string HiddenImageLevel(bool writableAndExecutable, bool otherRedFinding) =>
+            writableAndExecutable || otherRedFinding ? "Red" : "Orange";
 
         /// <summary>Reasons for program images found in memory without a file (at most 3 listed, then a count).</summary>
-        internal static IEnumerable<Tuple<string, string>> HiddenImageReasons(string processName, IList<Native.HiddenImage> images,
-                                                                             Func<Native.HiddenImage, bool> seenBefore, bool otherRedFinding)
+        internal static IEnumerable<Tuple<string, string>> HiddenImageReasons(string processName, IList<Native.HiddenImage> images, bool otherRedFinding)
         {
             foreach (var img in images.Take(3))
             {
-                string level = HiddenImageLevel(img.WritableAndExecutable, seenBefore(img), otherRedFinding);
+                string level = HiddenImageLevel(img.WritableAndExecutable, otherRedFinding);
                 string where = " inside " + processName + ": a program image at 0x" + img.Address.ToString("X") + " (" +
                                Math.Max(1, img.ExecutableBytes / 1024) + " KB, " + img.Protection + ")";
                 yield return Tuple.Create(level, level == "Red"
                     ? "Program code is running from memory that belongs to NO file" + where +
                       " - the footprint of injected code (reflective DLL injection), how HVNC modules get into browsers"
                     : "Program code in memory that belongs to no file" + where +
-                      " - often injected code, but some security, anti-cheat, accessibility and copy-protection tools do this too; it turns red if it stays or other signs appear");
+                      " - often injected code, but some security, anti-cheat, accessibility and copy-protection tools do this too; check which security software is installed");
             }
             if (images.Count > 3)
-                yield return Tuple.Create(images.Skip(3).Any(i => HiddenImageLevel(i.WritableAndExecutable, seenBefore(i), otherRedFinding) == "Red") ? "Red" : "Orange",
+                yield return Tuple.Create(images.Skip(3).Any(i => HiddenImageLevel(i.WritableAndExecutable, otherRedFinding) == "Red") ? "Red" : "Orange",
                                           "... and " + (images.Count - 3) + " more program image(s) without a file in " + processName);
         }
 
@@ -1073,8 +1069,7 @@ namespace AntiHvnc
                 if (_hiddenImages.TryGetValue(s.Key, out var hiddenImgs))
                 {
                     bool otherRed = reasons.Any(r => r.S == "Red");
-                    string procKey = s.Key;
-                    foreach (var mem in HiddenImageReasons(s.Name, hiddenImgs, img => _hiddenSeenBefore.Contains(procKey + "|" + img.Address), otherRed))
+                    foreach (var mem in HiddenImageReasons(s.Name, hiddenImgs, otherRed))
                         reasons.Add(new Reason(mem.Item1, mem.Item2));
                 }
                 if (_memoryIncomplete.Contains(s.Key))

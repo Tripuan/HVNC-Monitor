@@ -32,21 +32,21 @@ namespace AntiHvnc.Tests
         public void ExecutableProtections(uint protect, bool expected) => Assert.Equal(expected, Native.IsExecutable(protect));
 
         [Theory]
-        // writable+executable, seen in the earlier check, other red finding -> level
-        [InlineData(true, false, false, "Red")]       // RWX: classic injection
-        [InlineData(false, true, false, "Red")]       // still there ~30 s later
-        [InlineData(false, false, true, "Red")]       // the process is already red for another reason
-        [InlineData(false, false, false, "Orange")]   // a single sighting of read+execute memory: could be a security / anti-cheat tool
-        public void HiddenImageIsRedOnlyWithASecondSign(bool rwx, bool seen, bool otherRed, string expected)
+        // writable+executable, other red finding -> level
+        [InlineData(true, false, "Red")]       // RWX: classic injection
+        [InlineData(false, true, "Red")]       // the process is already red for another reason
+        [InlineData(true, true, "Red")]
+        [InlineData(false, false, "Orange")]   // read+execute only: could be a security / anti-cheat tool, however long it stays
+        public void HiddenImageIsRedOnlyWithASecondSign(bool rwx, bool otherRed, string expected)
         {
-            Assert.Equal(expected, Engine.HiddenImageLevel(rwx, seen, otherRed));
+            Assert.Equal(expected, Engine.HiddenImageLevel(rwx, otherRed));
         }
 
         [Fact]
         public void ReasonsNameTheProcessAndCapAtThree()
         {
             var imgs = Enumerable.Range(1, 5).Select(i => new Native.HiddenImage { Address = 0x10000 * i, ExecutableBytes = 65536, Protection = "execute+read+WRITE", WritableAndExecutable = true }).ToList();
-            var lines = Engine.HiddenImageReasons("msedge.exe", imgs, _ => false, false).ToList();
+            var lines = Engine.HiddenImageReasons("msedge.exe", imgs, false).ToList();
             Assert.Equal(4, lines.Count);
             Assert.All(lines, l => Assert.Equal("Red", l.Item1));
             Assert.Contains("inside msedge.exe", lines[0].Item2);
@@ -59,10 +59,10 @@ namespace AntiHvnc.Tests
         public void SingleReadExecuteSightingIsOrangeWithAnHonestExplanation()
         {
             var img = new Native.HiddenImage { Address = 0x20000, ExecutableBytes = 8192, Protection = "execute+read" };
-            var line = Engine.HiddenImageReasons("explorer.exe", new[] { img }, _ => false, false).Single();
+            var line = Engine.HiddenImageReasons("explorer.exe", new[] { img }, false).Single();
             Assert.Equal("Orange", line.Item1);
             Assert.Contains("security, anti-cheat", line.Item2);
-            Assert.Equal("Red", Engine.HiddenImageReasons("explorer.exe", new[] { img }, _ => true, false).Single().Item1);
+            Assert.Equal("Red", Engine.HiddenImageReasons("explorer.exe", new[] { img }, true).Single().Item1);
         }
     }
 
