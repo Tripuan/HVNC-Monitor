@@ -94,6 +94,42 @@ public static class HvncSim
             try { var l = new TcpListener(IPAddress.Loopback, p); l.Start(); listeners.Add(l); } catch { }
         }
 
+        if (Array.IndexOf(args, "--stream") >= 0)
+        {
+            // imitates a screen being streamed: about 320 KB/s, steadily, over a LOOPBACK connection to this same
+            // test program (nothing leaves the PC; the data is zeros)
+            var server = new TcpListener(IPAddress.Loopback, 0);
+            server.Start();
+            int port = ((IPEndPoint)server.LocalEndpoint).Port;
+            new Thread(() =>
+            {
+                try
+                {
+                    using (var inbound = server.AcceptTcpClient())
+                    using (var s = inbound.GetStream())
+                    {
+                        var sink = new byte[65536];
+                        while (s.Read(sink, 0, sink.Length) > 0) { }
+                    }
+                }
+                catch { }
+            }) { IsBackground = true }.Start();
+            new Thread(() =>
+            {
+                try
+                {
+                    using (var client = new TcpClient())
+                    {
+                        client.Connect(IPAddress.Loopback, port);
+                        var frame = new byte[32768];
+                        using (var s = client.GetStream())
+                            while (true) { s.Write(frame, 0, frame.Length); Thread.Sleep(100); }
+                    }
+                }
+                catch { }
+            }) { IsBackground = true }.Start();
+        }
+
         IntPtr desk = IntPtr.Zero;
         Thread t = null;
         if (desktop != null)
@@ -210,19 +246,22 @@ $expect = New-Object System.Collections.ArrayList
 # reason = regex that must match one of the row's reasons. Reason texts are the same in both engines.
 $expectRows = New-Object System.Collections.ArrayList
 # engines: which monitor engines must detect it ('exe,ps' = both; 'exe' = checks that exist only in AntiHVNC.exe)
-function Add-Expect([string]$Scen, [string]$Category, [string]$Program, [int]$Port, [string]$Reason, [string]$Engines = 'exe,ps') {
-    [void]$expectRows.Add([ordered]@{ scenario = $Scen; category = $Category; program = $Program; port = $Port; reason = $Reason; engines = $Engines })
+# -AdminOnly: the check needs the monitor to run as Administrator (skipped otherwise)
+function Add-Expect([string]$Scen, [string]$Category, [string]$Program, [int]$Port, [string]$Reason, [string]$Engines = 'exe,ps', [switch]$AdminOnly) {
+    [void]$expectRows.Add([ordered]@{ scenario = $Scen; category = $Category; program = $Program; port = $Port; reason = $Reason; engines = $Engines; adminOnly = [bool]$AdminOnly })
 }
 try {
     Write-Host ''
     Write-Host "Starting scenarios for $Seconds seconds: $($Scenario -join ', ')" -ForegroundColor Cyan
 
     if ($Scenario -contains 'HiddenDesktop') {
-        Start-Sim 'hvnc-sim.exe' '--desktop HvncSimDesktop'
+        Start-Sim 'hvnc-sim.exe' '--desktop HvncSimDesktop --stream'
         [void]$expect.Add('Desktops tab: HvncSimDesktop = SUSPICIOUS; hvnc-sim.exe = SUSPICIOUS (windows on the hidden desktop, unsigned + CreateDesktop)')
         Add-Expect 'HiddenDesktop' 'Desktop' 'HvncSimDesktop' 0 'NOT a normal Windows desktop'
         Add-Expect 'HiddenDesktop' 'Process' 'hvnc-sim.exe' 0 'windows on the HIDDEN desktop'
         Add-Expect 'HiddenDesktop' 'Process' 'hvnc-sim.exe' 0 'UNSIGNED program that can create hidden desktops'
+        # it also streams ~320 KB/s over loopback; Windows' upload counters need Administrator
+        Add-Expect 'ScreenStream' 'Process' 'hvnc-sim.exe' 0 'Steady upload of about' 'exe' -AdminOnly
     }
     if ($Scenario -contains 'Masquerade') {
         Start-Sim 'svchost.exe' ''

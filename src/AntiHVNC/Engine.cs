@@ -545,6 +545,7 @@ namespace AntiHvnc
                 _watcher = w;
             }
             catch (Exception) { w.Dispose(); }
+            SetUploadWatch(WatchUploads);
         }
 
         public void StopProcessWatch()
@@ -552,6 +553,59 @@ namespace AntiHvnc
             var w = _watcher;
             _watcher = null;
             w?.Dispose();
+            StopUploadWatch();
+        }
+
+        /// <summary>
+        /// Turns the screen-streaming check on or off while the monitor runs (Settings). It only runs when the user
+        /// turned it on, as Administrator, and while process starts are being watched: it changes system state a
+        /// little (Windows' per-connection byte counters), which is undone when it stops.
+        /// </summary>
+        public void SetUploadWatch(bool on)
+        {
+            WatchUploads = on;
+            lock (_uploadLock)
+            {
+                if (!on || !IsAdmin || _watcher == null) { StopUploadWatch(); return; }
+                if (_upload != null) return;
+                var u = new UploadMonitor(CountLoopbackUploads);
+                try { u.Start(); _upload = u; }
+                catch (Exception) { u.Dispose(); }
+            }
+        }
+
+        private void StopUploadWatch()
+        {
+            UploadMonitor u;
+            lock (_uploadLock)
+            {
+                u = _upload;
+                _upload = null;
+            }
+            u?.Dispose();   // outside the lock: Dispose waits for the sampling thread
+        }
+
+        private readonly object _uploadLock = new object();
+        private volatile UploadMonitor _upload;
+
+        /// <summary>The user turned on the screen-streaming check (Settings, or --watch-uploads). Off by default.</summary>
+        public bool WatchUploads { get; set; }
+
+        /// <summary>Testing only (--count-loopback-uploads): the simulator streams over loopback, which is normally ignored.</summary>
+        public bool CountLoopbackUploads { get; set; }
+
+        /// <summary>True when upload rates are being measured (Administrator, window or --watch-seconds mode).</summary>
+        public bool MeasuringUploads => _upload?.Available == true;
+
+        /// <summary>Reason for a steady upload from a program that is not validly signed: Red when the program already
+        /// has a Red finding (e.g. windows on a hidden desktop), otherwise Orange.</summary>
+        public static Tuple<string, string> SteadyUploadReason(SteadyUpload up, bool otherRedFinding)
+        {
+            if (up == null) return null;
+            string text = "Steady upload of about " + Math.Round(up.AverageBytesPerSecond / 1024) + " KB/s for " + (int)up.Seconds +
+                          " s from this program that is not validly signed - like a screen being streamed (HVNC sends the hidden desktop's picture this way). " +
+                          "Backups, file sync and home servers can look like this too: if you know this program, trust it";
+            return Tuple.Create(otherRedFinding ? "Red" : "Orange", text);
         }
 
         /// <summary>
@@ -1071,6 +1125,12 @@ namespace AntiHvnc
                     bool otherRed = reasons.Any(r => r.S == "Red");
                     foreach (var mem in HiddenImageReasons(s.Name, hiddenImgs, otherRed))
                         reasons.Add(new Reason(mem.Item1, mem.Item2));
+                }
+                // steady upload (screen streaming), only for programs that are not validly signed / trusted
+                if (s.Base == "Orange" && _upload != null)
+                {
+                    var up = SteadyUploadReason(_upload.GetSteady(s.Pid), reasons.Any(r => r.S == "Red"));
+                    if (up != null) reasons.Add(new Reason(up.Item1, up.Item2));
                 }
                 if (_memoryIncomplete.Contains(s.Key))
                     reasons.Add(new Reason("Orange", "The memory of " + s.Name + " could not be checked completely for injected code (" +

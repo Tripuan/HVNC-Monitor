@@ -9,9 +9,11 @@ Contributor rules: `CONTRIBUTING.md`.
 - `src/AntiHVNC/`: the C# WPF app (`AntiHVNC.exe`). `Engine.cs` = all checks, `Native.cs` = Win32 P/Invoke,
   `ThreatIntel.cs` = threat data (download + matching of known C2 servers/domains, MalwareBazaar file
   fingerprints and LOLDrivers driver fingerprints), `ProcessStartWatcher.cs` = 30-minute history of process starts
-  (short-lived loaders, parents that already exited), `MainWindow.xaml(.cs)` = UI, `Program.cs` = CLI options.
+  (short-lived loaders, parents that already exited), `UploadMonitor.cs` = per-program upload rates from TCP byte
+  counters (screen streaming; opt-in in Settings, Administrator only), `MainWindow.xaml(.cs)` = UI, `Program.cs` = CLI options.
 - `HvncEngine.ps1` / `HvncMonitorUI.ps1` / `HvncMonitor.ps1`: the original PowerShell version of the same checks
-  (fallback and console mode). The threat-data checks (C2 servers, malware files, drivers) exist only in the exe.
+  (fallback and console mode). The threat-data checks (C2 servers, malware files, drivers), the process-start history,
+  the memory scan and the screen-streaming check exist only in the exe.
 - `tests/AntiHVNC.Tests/`: xUnit tests. `tests/Simulate-RedThreats.ps1`: safe imitation of HVNC signs.
 - `tools/Build-ThreatIntel.ps1`: builds `intel.json` for the daily `threat-intel.yml` workflow (ThreatFox, Feodo
   Tracker, MalwareBazaar, LOLDrivers). Runs under Windows PowerShell 5.1. Test it on a branch with the workflow's
@@ -36,7 +38,9 @@ Only Windows PowerShell 5.1 is installed locally (no `pwsh`).
   Framework `<Reference>`s are fine; the test project may use packages.
 - **Read-only and offline by default.** No network calls and no system changes, except user-initiated actions
   (End process, VirusTotal lookup in the browser, trust list, Update threat data, the Start with Windows scheduled task
-  in Settings, and the daily automatic threat-data update once the user turns it on in Settings). Network code lives only in `ThreatIntel.cs`; the scheduled task only in `StartupTask.cs`.
+  in Settings, the daily automatic threat-data update once the user turns it on in Settings, and the TCP byte counters
+  of the screen-streaming check once the user turns it on in Settings; they are turned off again on exit). Network code
+  lives only in `ThreatIntel.cs`; the scheduled task only in `StartupTask.cs`; the byte counters only in `UploadMonitor.cs`.
 - **P/Invoke:** `W` (Unicode) functions, `SafeHandle` for handles, check every return value.
 - **Colours:** Red only for strong HVNC signs; Orange for "unusual, check it"; Green / Gray for explanations.
   Every reason is a plain-words sentence the user can understand.

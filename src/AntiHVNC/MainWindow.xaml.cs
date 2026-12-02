@@ -121,6 +121,7 @@ namespace AntiHvnc
             {
                 CreateTray();
                 StartAutoUpdateChecks();
+                _engine.WatchUploads = _settings.WatchUploads || _opt.WatchUploads;   // screen-streaming check: only when chosen
                 _engine.StartProcessWatch();   // remembers short-lived processes and exited parents between scans
             }
 
@@ -245,6 +246,7 @@ namespace AntiHvnc
             bool saved = dlg.ShowDialog() == true;
             if (!_opt.IntervalSet) _intervalSeconds = _settings.IntervalClamped;
             if (saved) StatusText.Text = "Settings saved.";
+            if (saved && _engine.WatchingStarts) _engine.SetUploadWatch(_settings.WatchUploads);   // on/off right away
             if (saved || dlg.TrustChanged) RequestScan();   // new interval / trust list take effect now
             if (saved && _autoIntelTimer != null) _ = AutoUpdateThreatDataIfDue();   // just turned on: don't wait for the timer
         }

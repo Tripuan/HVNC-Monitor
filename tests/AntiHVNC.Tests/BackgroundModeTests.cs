@@ -381,9 +381,22 @@ namespace AntiHvnc.Tests
         }
 
         [Fact]
+        public void ScreenStreamingCheckIsOffByDefaultAndRoundTrips()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                Assert.False(AppSettings.Load(dir).WatchUploads);   // it changes system state a little: only when the user chooses it
+                new AppSettings { WatchUploads = true }.Save(dir);
+                Assert.True(AppSettings.Load(dir).WatchUploads);
+            }
+            finally { TestDirs.Delete(dir); }
+        }
+
+        [Fact]
         public void CloneAndCopyFromCarryEveryValue()
         {
-            var a = new AppSettings { NotifyRed = false, NotifyOrange = true, KeepRunningInTray = false, AutoUpdateThreatData = true, ScanIntervalSeconds = 30 };
+            var a = new AppSettings { NotifyRed = false, NotifyOrange = true, KeepRunningInTray = false, AutoUpdateThreatData = true, WatchUploads = true, ScanIntervalSeconds = 30 };
             var b = new AppSettings();
             b.CopyFrom(a.Clone());
             Assert.False(b.NotifyRed);

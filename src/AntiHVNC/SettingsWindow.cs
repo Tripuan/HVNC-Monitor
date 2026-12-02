@@ -13,7 +13,7 @@ namespace AntiHvnc
         private readonly Engine _engine;
         private readonly string _baseDir, _exePath;
         private readonly bool _isAdmin;
-        private readonly CheckBox _start, _red, _orange, _tray, _autoIntel;
+        private readonly CheckBox _start, _red, _orange, _tray, _autoIntel, _uploads;
         private readonly TextBlock _startNote;
         private readonly bool _startWas;
         private readonly ComboBox _interval;
@@ -84,6 +84,11 @@ namespace AntiHvnc
                 panel.Children.Add(Note("Set by the --interval option this monitor was started with.", Warn));
             }
             else panel.Children.Add(Note("Shorter catches short-lived activity sooner but uses a little more CPU. 3 s is the default."));
+            _uploads = Check("Watch for screen streaming (steady uploads)", settings.WatchUploads);
+            panel.Children.Add(_uploads);
+            panel.Children.Add(Note("Measures how fast each program sends data, to spot a hidden desktop being streamed to an attacker. " +
+                                    "This turns on Windows' byte counters for each connection (in memory only; turned off again when the monitor stops)."));
+            if (!isAdmin) panel.Children.Add(Note("Works only as Administrator: use \"Restart as Administrator\" for it to take effect.", Warn));
 
             panel.Children.Add(Heading("Notifications"));
             _red = Check("Notify me about new SUSPICIOUS (red) findings", settings.NotifyRed);
@@ -194,6 +199,7 @@ namespace AntiHvnc
             updated.NotifyRed = _red.IsChecked == true;
             updated.NotifyOrange = _orange.IsChecked == true;
             updated.AutoUpdateThreatData = _autoIntel.IsChecked == true;
+            updated.WatchUploads = _uploads.IsChecked == true;
             if (_interval.IsEnabled && _interval.SelectedItem is ComboBoxItem sel) updated.ScanIntervalSeconds = (int)sel.Tag;
             try { updated.Save(_baseDir); }
             catch (Exception ex) { MessageBox.Show(this, "Could not save the settings:\n" + ex.Message, Title); return; }

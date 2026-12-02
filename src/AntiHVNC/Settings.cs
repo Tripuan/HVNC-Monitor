@@ -23,6 +23,9 @@ namespace AntiHvnc
         [DataMember(Name = "keepRunningInTray")] public bool KeepRunningInTray;
         /// <summary>Download the threat data in the background once a day. Off by default (the monitor stays offline).</summary>
         [DataMember(Name = "autoUpdateThreatData")] public bool AutoUpdateThreatData;
+        /// <summary>Measure how fast programs upload (screen-streaming check). Off by default: it turns on Windows'
+        /// per-connection byte counters, a small change the user must choose. Administrator only.</summary>
+        [DataMember(Name = "watchUploads")] public bool WatchUploads;
         /// <summary>Seconds between scans (1-60). The --interval option overrides it.</summary>
         [DataMember(Name = "scanIntervalSeconds")] public int ScanIntervalSeconds;
 
@@ -44,6 +47,7 @@ namespace AntiHvnc
             KeepRunningInTray = true;
             ScanIntervalSeconds = DefaultInterval;
             AutoUpdateThreatData = false;
+            WatchUploads = false;
         }
 
         public AppSettings Clone() => (AppSettings)MemberwiseClone();
@@ -55,6 +59,7 @@ namespace AntiHvnc
             NotifyOrange = other.NotifyOrange;
             KeepRunningInTray = other.KeepRunningInTray;
             AutoUpdateThreatData = other.AutoUpdateThreatData;
+            WatchUploads = other.WatchUploads;
             ScanIntervalSeconds = other.ScanIntervalSeconds;
         }
 

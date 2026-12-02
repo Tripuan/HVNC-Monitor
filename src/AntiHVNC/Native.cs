@@ -345,7 +345,84 @@ namespace AntiHvnc
         {
             public string State, LocalAddress, RemoteAddress;
             public int LocalPort, RemotePort, Pid;
+            /// <summary>IPv4 only: the raw row, for the per-connection statistics (null for IPv6).</summary>
+            internal MIB_TCPROW? Raw4;
         }
+
+        // ---------------------------------------------------------------- per-connection byte counters (TCP ESTATS)
+        // MIB_TCPROW (tcpmib.h): 5 x DWORD = 20 bytes. Addresses and ports in network byte order, as GetExtendedTcpTable returns them.
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct MIB_TCPROW
+        {
+            public uint dwState, dwLocalAddr, dwLocalPort, dwRemoteAddr, dwRemotePort;
+        }
+
+        // TCP_ESTATS_DATA_RW_v0 (tcpestats.h): BOOLEAN EnableCollection = 1 byte.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TCP_ESTATS_DATA_RW_v0
+        {
+            public byte EnableCollection;
+        }
+
+        // TCP_ESTATS_DATA_ROD_v0 (tcpestats.h). Sequential layout reproduces the C alignment: 96 bytes.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TCP_ESTATS_DATA_ROD_v0
+        {
+            public ulong DataBytesOut, DataSegsOut, DataBytesIn, DataSegsIn, SegsOut, SegsIn;
+            public uint SoftErrors, SoftErrorReason, SndUna, SndNxt, SndMax;
+            public ulong ThruBytesAcked;
+            public uint RcvNxt;
+            public ulong ThruBytesReceived;
+        }
+
+        private const int TcpConnectionEstatsData = 1;   // TCP_ESTATS_TYPE
+
+        // ULONG SetPerTcpConnectionEStats(PMIB_TCPROW Row, TCP_ESTATS_TYPE EstatsType, PUCHAR Rw, ULONG RwVersion, ULONG RwSize, ULONG Offset)
+        [DllImport("iphlpapi.dll")]
+        private static extern uint SetPerTcpConnectionEStats(ref MIB_TCPROW row, int estatsType,
+            ref TCP_ESTATS_DATA_RW_v0 rw, uint rwVersion, uint rwSize, uint offset);
+
+        // ULONG GetPerTcpConnectionEStats(PMIB_TCPROW Row, TCP_ESTATS_TYPE EstatsType, PUCHAR Rw, ULONG RwVersion, ULONG RwSize,
+        //                                 PUCHAR Ros, ULONG RosVersion, ULONG RosSize, PUCHAR Rod, ULONG RodVersion, ULONG RodSize)
+        [DllImport("iphlpapi.dll")]
+        private static extern uint GetPerTcpConnectionEStats(ref MIB_TCPROW row, int estatsType,
+            IntPtr rw, uint rwVersion, uint rwSize, IntPtr ros, uint rosVersion, uint rosSize,
+            out TCP_ESTATS_DATA_ROD_v0 rod, uint rodVersion, uint rodSize);
+
+        // GetPerTcpConnectionEStats overload that reads the Rw part (is collection on?)
+        [DllImport("iphlpapi.dll", EntryPoint = "GetPerTcpConnectionEStats")]
+        private static extern uint GetPerTcpConnectionEStatsRw(ref MIB_TCPROW row, int estatsType,
+            out TCP_ESTATS_DATA_RW_v0 rw, uint rwVersion, uint rwSize, IntPtr ros, uint rosVersion, uint rosSize,
+            IntPtr rod, uint rodVersion, uint rodSize);
+
+        /// <summary>
+        /// Turns Windows' in-memory byte counters on or off for one IPv4 connection. Needs Administrator (returns false
+        /// otherwise). This is a small change to system state: the counters live only in memory and disappear when the
+        /// connection closes; the connection itself is not altered. The upload monitor turns off again what it turned on.
+        /// </summary>
+        internal static bool SetByteCounting(MIB_TCPROW row, bool on)
+        {
+            var rw = new TCP_ESTATS_DATA_RW_v0 { EnableCollection = (byte)(on ? 1 : 0) };
+            return SetPerTcpConnectionEStats(ref row, TcpConnectionEstatsData, ref rw, 0, (uint)Marshal.SizeOf<TCP_ESTATS_DATA_RW_v0>(), 0) == 0;
+        }
+
+        /// <summary>Whether byte counting is already on for this connection (e.g. turned on by Resource Monitor); null if unknown.</summary>
+        internal static bool? IsByteCountingOn(MIB_TCPROW row)
+        {
+            uint r = GetPerTcpConnectionEStatsRw(ref row, TcpConnectionEstatsData, out var rw, 0, (uint)Marshal.SizeOf<TCP_ESTATS_DATA_RW_v0>(),
+                IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0);
+            return r == 0 ? rw.EnableCollection != 0 : (bool?)null;
+        }
+
+        /// <summary>Bytes sent and received on one IPv4 connection since counting was turned on; null if not available.</summary>
+        internal static Tuple<ulong, ulong> ReadByteCounts(MIB_TCPROW row)
+        {
+            uint r = GetPerTcpConnectionEStats(ref row, TcpConnectionEstatsData, IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0,
+                out var rod, 0, (uint)Marshal.SizeOf<TCP_ESTATS_DATA_ROD_v0>());
+            return r == 0 ? Tuple.Create(rod.DataBytesOut, rod.DataBytesIn) : null;
+        }
+
+        internal static int EstatsRodSize => Marshal.SizeOf<TCP_ESTATS_DATA_ROD_v0>();
 
         private static string TcpState(int s)
         {
@@ -396,7 +473,14 @@ namespace AntiHvnc
                                 LocalPort = NetPort(Marshal.ReadInt32(p, 8)),
                                 RemoteAddress = new IPAddress((uint)Marshal.ReadInt32(p, 12)).ToString(),
                                 RemotePort = NetPort(Marshal.ReadInt32(p, 16)),
-                                Pid = Marshal.ReadInt32(p, 20)
+                                Pid = Marshal.ReadInt32(p, 20),
+                                // the row exactly as Windows reported it, for the per-connection statistics calls
+                                Raw4 = new MIB_TCPROW
+                                {
+                                    dwState = (uint)Marshal.ReadInt32(p, 0), dwLocalAddr = (uint)Marshal.ReadInt32(p, 4),
+                                    dwLocalPort = (uint)Marshal.ReadInt32(p, 8), dwRemoteAddr = (uint)Marshal.ReadInt32(p, 12),
+                                    dwRemotePort = (uint)Marshal.ReadInt32(p, 16)
+                                }
                             });
                         }
                     }
