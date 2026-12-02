@@ -36,13 +36,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$valid = 'All', 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug'
+$valid = 'All', 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher'
 # accept "-Scenario A,B" both from PowerShell (array) and from cmd / -File (one comma-separated string)
 $Scenario = @($Scenario | ForEach-Object { $_ -split '[,; ]+' } | Where-Object { $_ })
 foreach ($s in $Scenario) {
     if ($valid -notcontains $s) { throw "Unknown scenario '$s'. Use: $($valid -join ', ')" }
 }
-if ($Scenario -contains 'All') { $Scenario = 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug' }
+if ($Scenario -contains 'All') { $Scenario = 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher' }
 
 $root = Join-Path $env:TEMP 'HvncSim'
 New-Item -ItemType Directory -Force -Path $root | Out-Null
@@ -127,6 +127,7 @@ public static class HvncSim
 $plainSource = @'
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -135,18 +136,26 @@ public static class PlainSim
 {
     public static int Main(string[] args)
     {
-        int seconds = 60;
+        int seconds = 60, liveMs = 0;
+        string launch = null, launchArgs = "";
         var listeners = new List<TcpListener>();
         for (int i = 0; i < args.Length - 1; i++)
         {
             if (args[i] == "--seconds") seconds = int.Parse(args[i + 1]);
+            if (args[i] == "--live-ms") liveMs = int.Parse(args[i + 1]);       // exit after this many milliseconds
+            if (args[i] == "--launch") launch = args[i + 1];                     // start this program first (like a loader)
+            if (args[i] == "--launch-args") launchArgs = args[i + 1];
             if (args[i] == "--listen")
                 foreach (var p in args[i + 1].Split(','))
                 {
                     try { var l = new TcpListener(IPAddress.Loopback, int.Parse(p)); l.Start(); listeners.Add(l); } catch { }
                 }
         }
-        Thread.Sleep(seconds * 1000);
+        if (launch != null)
+        {
+            try { Process.Start(new ProcessStartInfo(launch, launchArgs) { UseShellExecute = false }); } catch { }
+        }
+        Thread.Sleep(liveMs > 0 ? liveMs : seconds * 1000);
         foreach (var l in listeners) l.Stop();
         return 0;
     }
@@ -164,6 +173,9 @@ if (-not (Test-Path -LiteralPath $plainExe)) {
 
 $started = New-Object System.Collections.ArrayList
 $edgeProfile = Join-Path $root 'EdgeProfile'
+$edgeProfile2 = Join-Path $root 'EdgeProfile2'
+$edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 
 function Start-Sim([string]$ExeName, [string]$SimArgs) {
     $exe = $simExe
@@ -181,8 +193,9 @@ $expect = New-Object System.Collections.ArrayList
 # category = Desktop / Process / Connection, program = name in the row, port = connection port (0 = any),
 # reason = regex that must match one of the row's reasons. Reason texts are the same in both engines.
 $expectRows = New-Object System.Collections.ArrayList
-function Add-Expect([string]$Scen, [string]$Category, [string]$Program, [int]$Port, [string]$Reason) {
-    [void]$expectRows.Add([ordered]@{ scenario = $Scen; category = $Category; program = $Program; port = $Port; reason = $Reason })
+# engines: which monitor engines must detect it ('exe,ps' = both; 'exe' = checks that exist only in AntiHVNC.exe)
+function Add-Expect([string]$Scen, [string]$Category, [string]$Program, [int]$Port, [string]$Reason, [string]$Engines = 'exe,ps') {
+    [void]$expectRows.Add([ordered]@{ scenario = $Scen; category = $Category; program = $Program; port = $Port; reason = $Reason; engines = $Engines })
 }
 try {
     Write-Host ''
@@ -224,6 +237,20 @@ try {
             Write-Host '  Microsoft Edge not found - BrowserDebug skipped' -ForegroundColor Yellow
         }
     }
+    if ($Scenario -contains 'ShortLivedLauncher') {
+        if ($edge) {
+            # an unsigned "loader" in %TEMP% starts Edge and exits after 0.6 s - shorter than one scan interval
+            $loader = Join-Path $root 'update-helper.exe'
+            Copy-Item -LiteralPath $plainExe -Destination $loader -Force
+            $edgeArgs2 = "--user-data-dir=$edgeProfile2 --no-first-run --no-default-browser-check about:blank"
+            Start-Process -FilePath $loader -ArgumentList "--live-ms 600 --launch `"$edge`" --launch-args `"$edgeArgs2`"" | Out-Null
+            Write-Host "  started update-helper.exe, which starts Microsoft Edge and exits after 0.6 s (another Edge window opens)"
+            [void]$expect.Add('Programs tab: msedge.exe = SUSPICIOUS (started by an unsigned program that already exited) - needs the monitor running (or --watch-seconds)')
+            Add-Expect 'ShortLivedLauncher' 'Process' 'msedge.exe' 0 'started by an UNSIGNED program \(it has already exited\).*like a malware loader' 'exe'
+        } else {
+            Write-Host '  Microsoft Edge not found - ShortLivedLauncher skipped' -ForegroundColor Yellow
+        }
+    }
 
     Write-Host ''
     Write-Host 'What the monitor should show within a few seconds:' -ForegroundColor Cyan
@@ -248,7 +275,7 @@ finally {
     Write-Host 'Cleaning up...' -ForegroundColor Cyan
     foreach ($p in $started) { try { if (-not $p.HasExited) { $p.Kill() } } catch {} }
     # Edge processes that use the test profile (never touches your normal Edge windows)
-    $marker = [regex]::Escape($edgeProfile)
+    $marker = [regex]::Escape($root)   # both test profiles live under it
     Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -match $marker } |
         ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }

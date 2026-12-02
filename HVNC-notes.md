@@ -63,7 +63,8 @@ which also cites MITRE ATT&CK and Elastic Security Labs. The notes below are par
 | SetThreadDesktop plus programs on it | Lists the programs that have windows on each hidden desktop | Red |
 | Unsigned program that creates desktops | Scans each program file for CreateDesktop / SetThreadDesktop (imports and text) and checks its signature | Red if unsigned, note only if signed |
 | Explorer on the hidden desktop | Extra `explorer.exe` instance (normal helper instances are ignored) | Orange (Red if on a hidden desktop) |
-| Browser / Explorer started by an unusual parent | Parent is rundll32, regsvr32, mshta, wscript, cscript, powershell, msiexec, etc., or an unsigned program | Red (cmd.exe = Orange) |
+| Browser / Explorer started by an unusual parent | Parent is rundll32, regsvr32, mshta, wscript, cscript, powershell, msiexec, etc., or an unsigned program. The exe also knows parents that have **already exited** (process-start watcher). An exited parent is Red only when it looks like a loader: unsigned (or deleted before it could be checked) **and** it ran for under 5 s **and** from a user folder (Temp, AppData, Downloads, ...); otherwise Orange, so setup programs that open the browser at the end are not Red. A parent seen as signed while its file existed is fine | Red (cmd.exe = Orange; exited non-loader parents = Orange) |
+| Short-lived loader (exe only) | Process-start watcher (250 ms polling, plus Windows start events as Administrator) remembers starts for 30 min. An unsigned program, or one whose file is already gone, that started and exited between two scans is listed with its parent → child chain | Info line in the alerts timeline |
 | Second browser on the same profile | Two main browser processes on one user-data folder, seen in 2 scans in a row | Red |
 | Cloned browser profile | Browser profile folder inside Temp | Orange |
 | Browser started with remote debugging | `--remote-debugging-port` / `--remote-debugging-pipe` on the main browser process (its helper processes inherit the switch and are not flagged again) | Red (WebView2 = Orange) |
@@ -124,6 +125,7 @@ malware, for 60 seconds, then stops and deletes everything. Open the monitor fir
 | `Mstsc` | Test program named `mstsc.exe` runs from `%TEMP%` | Red: "mstsc.exe … running outside System32" |
 | `RatPorts` | Listens on 127.0.0.1:56001 and :4782 (loopback only) | Two red Network rows (PureRAT / PureHVNC, Quasar) |
 | `BrowserDebug` | Edge with remote debugging, a Temp profile, started by PowerShell (a window opens) | `msedge.exe` red |
+| `ShortLivedLauncher` | Unsigned `update-helper.exe` in `%TEMP%` starts Edge (Temp profile) and exits after 0.6 s | `msedge.exe` red: started by an UNSIGNED program (it has already exited). Exe only, needs the monitor running |
 
 Examples: `"Run red-threat test.cmd" HiddenDesktop,RatPorts`, or
 `powershell -ExecutionPolicy Bypass -File tests\Simulate-RedThreats.ps1 -Scenario Masquerade -Seconds 120`.
@@ -131,8 +133,9 @@ Not simulated: a second browser on your real profile, or a DLL injected into the
 safely would mean tampering with your real browser.
 
 **Automated version:** `tests\Test-Detections.ps1` starts the simulator, scans with `AntiHVNC.exe --report` and with
-`HvncEngine.ps1`, and fails unless every expected row is red with the expected reason (8 checks per engine, about
-30 s). CI runs it on every push and pull request (job "Detection test"). The expectations come from the simulator
+`HvncEngine.ps1`, and fails unless every expected row is red with the expected reason (9 checks for the exe,
+8 for the PowerShell engine, about 40 s). The exe watches process starts from before the simulator runs
+(`--watch-seconds`), so the short-lived launcher is covered too. CI runs it on every push and pull request (job "Detection test"). The expectations come from the simulator
 itself (`-ExpectFile`), so a new scenario only needs `Add-Expect` lines in `Simulate-RedThreats.ps1`.
 
 ```powershell
@@ -151,6 +154,8 @@ Command-line options of `AntiHVNC.exe`:
 - `--separate-instance`: for testing only - run even when a monitor is already running in this session.
 - `--background`: start hidden in the tray (the Start with Windows task uses this). Only one monitor runs per
   user session: starting the exe again brings the running one to the front.
+- `--watch-seconds N` (with `--report`): record process starts for up to N seconds before the scan (ends early
+  when `<report>.scan-now` appears), so short-lived launchers are caught. Used by the detection test.
 - `--update-intel`: download the latest threat data and exit (0 = OK, 3 = failed; details in `logs\intel-update.log`).
   Combine with `--report` to update first, then scan. `--intel-url https://...` uses another copy of `intel.json`.
 

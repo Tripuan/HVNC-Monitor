@@ -139,6 +139,15 @@ namespace AntiHvnc
 
         public static List<RawProcess> GetProcesses()
         {
+            var list = ListProcesses();
+            foreach (var p in list) FillDetails(p);
+            return list;
+        }
+
+        /// <summary>PID, parent PID and file name of every process - a single Toolhelp snapshot, cheap enough to
+        /// call several times a second (used by the process-start watcher).</summary>
+        public static List<RawProcess> ListProcesses()
+        {
             var list = new List<RawProcess>();
             using (var snap = CreateToolhelp32Snapshot(0x2 /*TH32CS_SNAPPROCESS*/, 0))
             {
@@ -150,20 +159,23 @@ namespace AntiHvnc
                     list.Add(new RawProcess { Pid = (int)e.th32ProcessID, ParentPid = (int)e.th32ParentProcessID, Name = e.szExeFile });
                 } while (Process32Next(snap, ref e));
             }
-            foreach (var p in list)
-            {
-                if (p.Pid == 0 || p.Pid == 4) continue;
-                using (var h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p.Pid))
-                {
-                    if (h.IsInvalid) continue;
-                    var buf = new char[32768];
-                    uint size = (uint)buf.Length;
-                    if (QueryFullProcessImageName(h, 0, buf, ref size)) p.Path = new string(buf, 0, (int)size);
-                    if (GetProcessTimes(h, out long c, out _, out _, out _)) p.Created = c;
-                    p.CommandLine = ReadCommandLine(h);
-                }
-            }
             return list;
+        }
+
+        /// <summary>Adds path, start time and command line to <paramref name="p"/>. Leaves them null / 0 when the
+        /// process is protected or has already exited.</summary>
+        public static void FillDetails(RawProcess p)
+        {
+            if (p.Pid == 0 || p.Pid == 4) return;
+            using (var h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p.Pid))
+            {
+                if (h.IsInvalid) return;
+                var buf = new char[32768];
+                uint size = (uint)buf.Length;
+                if (QueryFullProcessImageName(h, 0, buf, ref size)) p.Path = new string(buf, 0, (int)size);
+                if (GetProcessTimes(h, out long c, out _, out _, out _)) p.Created = c;
+                p.CommandLine = ReadCommandLine(h);
+            }
         }
 
         private static string ReadCommandLine(SafeProcessHandle h)

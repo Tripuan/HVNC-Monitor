@@ -442,28 +442,154 @@ namespace AntiHvnc
             if (s.BaseName == "msedgewebview2" && !string.IsNullOrEmpty(cmd) && RxRemoteDebug.IsMatch(cmd))
                 reasons.Add(new Reason("Orange", "WebView2 with remote debugging ON (usually a developer tool or app automation)"));
 
-            // Parent process
+            // Parent process: still running, or (when the process-start watcher runs) remembered after it exited -
+            // a loader that starts a browser and quits within a second is exactly what HVNC does
             if (byPid.TryGetValue(p.ParentPid, out var pp) && pp.Created > 0 && p.Created > 0 && pp.Created <= p.Created)
             {
                 s.ParentText = pp.Name + " (PID " + p.ParentPid + ")";
-                if (s.IsBrowser || s.IsExplorer)
-                {
-                    string pb = BaseNameOf(pp.Name);
-                    if (Lolbins.Contains(pb))
-                        reasons.Add(new Reason("Red", p.Name + " was started by " + pp.Name + " (a script / DLL host) - HVNC launches browsers and Explorer this way"));
-                    else if (pb == "cmd")
-                        reasons.Add(new Reason("Orange", p.Name + " was started from a command prompt"));
-                    else if (!string.IsNullOrEmpty(pp.Path) && pb != s.BaseName && Signature(pp.Path).Status != "Valid")
-                        reasons.Add(new Reason("Red", p.Name + " was started by an UNSIGNED program: " + pp.Path));
-                }
+                if (s.IsBrowser || s.IsExplorer) ParentRules(s, p.Name, pp.Name, pp.Path, exited: false, reasons);
             }
             else if (p.ParentPid > 0)
             {
-                s.ParentText = "PID " + p.ParentPid + " (already exited)";
+                var gone = _watcher?.FindParent(p.ParentPid, p.Created);
+                // only a parent the watcher saw EXIT (a protected parent that still runs is not "gone")
+                if (gone != null && gone.GoneUtc.HasValue && gone.Pid != p.Pid)
+                {
+                    s.ParentText = gone.Name + " (PID " + p.ParentPid + ", already exited)";
+                    if (s.IsBrowser || s.IsExplorer) ParentRules(s, p.Name, gone.Name, gone.Path, exited: true, reasons, gone);
+                }
+                else s.ParentText = "PID " + p.ParentPid + " (already exited)";
             }
 
             _static[key] = s;
             return s;
+        }
+
+        /// <summary>Rules for what started a browser or Explorer. <paramref name="exited"/>: the parent is only known
+        /// from the process-start watcher's history (it has already exited).</summary>
+        private void ParentRules(ProcStatic s, string childName, string parentName, string parentPath, bool exited, List<Reason> reasons,
+                                 ProcessStart parentRecord = null)
+        {
+            string pb = BaseNameOf(parentName);
+            string gone = exited ? " (it has already exited)" : "";
+            if (Lolbins.Contains(pb))
+                reasons.Add(new Reason("Red", childName + " was started by " + parentName + " (a script / DLL host)" + gone + " - HVNC launches browsers and Explorer this way"));
+            else if (pb == "cmd")
+                reasons.Add(new Reason("Orange", childName + " was started from a command prompt" + gone));
+            else if (!string.IsNullOrEmpty(parentPath) && pb != s.BaseName)
+            {
+                if (!exited)
+                {
+                    if (Signature(parentPath).Status != "Valid")
+                        reasons.Add(new Reason("Red", childName + " was started by an UNSIGNED program: " + parentPath));
+                    return;
+                }
+                bool exists = File.Exists(parentPath);
+                var r = ExitedParentReason(childName, parentPath,
+                    signedAtStart: parentRecord?.SignedAtStart,
+                    fileExists: exists,
+                    signedNow: exists && Signature(parentPath).Status == "Valid",
+                    // a process already running when watching began has no real lifetime: never "loader-like"
+                    lifetime: parentRecord == null || parentRecord.Initial ? null : parentRecord.Lifetime,
+                    inUserFolder: Under(parentPath, WritableRoots));
+                if (r != null) reasons.Add(new Reason(r.Item1, r.Item2));
+            }
+        }
+
+        /// <summary>Loader-like parents live this short (malware loaders start the browser and quit at once;
+        /// installers that open the browser at the end of setup run much longer).</summary>
+        public static readonly TimeSpan LoaderLifetime = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// Reason for a browser / Explorer whose (non-script) parent has already exited, or null when it is fine.
+        /// Red only for a loader-like parent: unsigned or self-deleted, AND it lived less than 5 s, AND it ran from a
+        /// user folder. Any of those missing (e.g. a setup program that opened the browser after a minute) is Orange.
+        /// A parent seen as validly signed while its file existed is never flagged, even if the file is gone later.
+        /// </summary>
+        public static Tuple<string, string> ExitedParentReason(string childName, string parentPath, bool? signedAtStart,
+                                                               bool fileExists, bool signedNow, TimeSpan? lifetime, bool inUserFolder)
+        {
+            bool? signed = signedAtStart ?? (fileExists ? signedNow : (bool?)null);
+            if (signed == true) return null;
+            bool loaderLike = inUserFolder && lifetime.HasValue && lifetime.Value < LoaderLifetime;
+            if (signed == false)
+                return loaderLike
+                    ? Tuple.Create("Red", childName + " was started by an UNSIGNED program (it has already exited): " + parentPath +
+                                          " - it ran for under " + (int)LoaderLifetime.TotalSeconds + " s from a user folder, like a malware loader")
+                    : Tuple.Create("Orange", childName + " was started by an unsigned program that has since exited: " + parentPath);
+            // signature unknown: the file was deleted before it could be checked
+            return loaderLike
+                ? Tuple.Create("Red", childName + " was started by a program that ran for under " + (int)LoaderLifetime.TotalSeconds +
+                                      " s from a user folder and then DELETED its own file: " + parentPath + " - typical of a malware loader")
+                : Tuple.Create("Orange", childName + " was started by a program that has since exited and whose file is gone: " + parentPath);
+        }
+
+        // ------------------------------------------------------------------ process-start watcher (short-lived processes)
+        private volatile ProcessStartWatcher _watcher;
+
+        /// <summary>True while process starts are being recorded (window mode, or --report with --watch-seconds).</summary>
+        public bool WatchingStarts => _watcher != null;
+        public bool UsingStartEvents => _watcher?.UsingStartEvents == true;
+
+        /// <summary>Starts recording process starts: 250 ms polling, plus Windows' start events when Administrator.
+        /// Never throws: if the watcher cannot start, the monitor simply works without it.</summary>
+        public void StartProcessWatch()
+        {
+            if (_watcher != null) return;
+            // remember the signature of programs from user folders while their file still exists (loaders delete themselves)
+            var w = new ProcessStartWatcher(path => Under(path, WritableRoots) ? Signature(path).Status == "Valid" : (bool?)null);
+            try
+            {
+                w.Start(tryStartEvents: IsAdmin);
+                _watcher = w;
+            }
+            catch (Exception) { w.Dispose(); }
+        }
+
+        public void StopProcessWatch()
+        {
+            var w = _watcher;
+            _watcher = null;
+            w?.Dispose();
+        }
+
+        /// <summary>
+        /// Programs that started and exited between two scans, so no scan ever saw them. Only the unusual ones are
+        /// reported (unsigned, or their file is already gone), as INFO lines in the alerts timeline with what started
+        /// them and what they started.
+        /// </summary>
+        private const int MaxShortLivedPerScan = 10;
+
+        private void ReportShortLived(Snapshot snap, Dictionary<string, ProcStatic> before, Dictionary<string, ProcStatic> now)
+        {
+            var watcher = _watcher;
+            if (watcher == null) return;
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // one line per program per scan
+            int shown = 0, more = 0;
+            foreach (var r in watcher.TakeExited())
+            {
+                string key = r.Pid + "|" + r.Created;
+                if (before.ContainsKey(key) || now.ContainsKey(key) || string.IsNullOrEmpty(r.Path)) continue;
+                if (r.SignedAtStart == true) continue;   // before the dedupe, so a signed copy cannot hide an unsigned one
+                if (!paths.Add(r.Path)) continue;
+                string note;
+                if (!File.Exists(r.Path)) note = r.SignedAtStart == false ? "not signed, and its file is already deleted" : "its file is already deleted";
+                else if (Under(r.Path, WindowsAppsRoot) || Signature(r.Path).Status == "Valid" || IsUserTrusted(r.Path)) continue;
+                else note = "not signed";
+                if (shown >= MaxShortLivedPerScan) { more++; continue; }
+                shown++;
+
+                double secs = r.Lifetime.HasValue ? Math.Max(0, r.Lifetime.Value.TotalSeconds) : 0;
+                var parent = watcher.FindParent(r.ParentPid, r.Created);
+                var kids = watcher.ChildrenOf(r);
+                string msg = "Short-lived program ran: " + r.Name + " (PID " + r.Pid + ", about " + Math.Max(0.3, Math.Round(secs, 1)) + " s) from " +
+                             System.IO.Path.GetDirectoryName(r.Path) + " - " + note +
+                             "; started by " + (parent != null ? parent.Name + " (PID " + parent.Pid + ")" : "PID " + r.ParentPid) +
+                             (kids.Count > 0 ? "; it started " + string.Join(", ", kids.Select(k => k.Name + " (PID " + k.Pid + ")")) : "");
+                snap.Events.Add(NewEvent("Gray", msg));
+            }
+            if (more > 0)
+                snap.Events.Add(NewEvent("Gray", "... and " + more + " more short-lived unsigned program(s) since the last scan (see the log)."));
         }
 
         // Unsigned DLLs from user folders loaded into browsers / Explorer (injection). Refreshed every ~30 s.
@@ -843,6 +969,7 @@ namespace AntiHvnc
                 stat[s.Pid] = s;
                 newStatic[s.Key] = s;
             }
+            var staticBefore = _static;
             _static = newStatic;
 
             // 4. DLL injection check for browsers / explorer every 10 scans
@@ -973,6 +1100,9 @@ namespace AntiHvnc
                 snap.Subline = snap.KnownC2 + " connection(s) to KNOWN ATTACKER SERVERS   |   " + snap.Subline;
             if (snap.ProcGray > 0 && !IsAdmin)
                 snap.Subline += "\n" + snap.ProcGray + " programs could not be checked - restart as Administrator for a full check.";
+
+            // 8b. programs that came and went between scans (only when the process-start watcher runs)
+            ReportShortLived(snap, staticBefore, newStatic);
 
             // 9. events for anything that newly became orange or red
             foreach (var it in snap.Desktops.Concat(snap.Processes).Concat(snap.Connections))

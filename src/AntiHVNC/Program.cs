@@ -23,6 +23,9 @@ namespace AntiHvnc
         public bool ScreenshotGuide;      // self-test: capture the red-alert guide for the most important red finding
         /// <summary>Testing: run even if a monitor is already running in this session (skips the one-copy rule).</summary>
         public bool SeparateInstance;
+        /// <summary>--report only: record process starts for this many seconds before the scan, so short-lived
+        /// launchers are caught (used by the detection test).</summary>
+        public int WatchSeconds;
         public string ReportFile;
         public bool UpdateIntel;
         /// <summary>Start hidden in the tray (used by the Start with Windows task).</summary>
@@ -52,6 +55,9 @@ namespace AntiHvnc
                     case "--screenshot-settings": o.ScreenshotSettings = true; break;
                     case "--screenshot-guide": o.ScreenshotGuide = true; break;
                     case "--separate-instance": o.SeparateInstance = true; break;
+                    case "--watch-seconds":
+                        if (int.TryParse(Next(), out int w)) o.WatchSeconds = Math.Max(0, Math.Min(600, w));
+                        break;
                     case "--intel-url":
                         var u = Next();
                         if (u != null && u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) o.IntelUrl = u;
@@ -95,6 +101,17 @@ namespace AntiHvnc
             {
                 try
                 {
+                    if (opt.WatchSeconds > 0)
+                    {
+                        // record process starts, then scan after N seconds - or earlier, as soon as <report>.scan-now
+                        // appears (the detection test creates it once its scenarios are running)
+                        string scanNow = opt.ReportFile + ".scan-now";
+                        try { File.Delete(scanNow); } catch (Exception) { }   // a stale one would end the wait at once
+                        engine.StartProcessWatch();
+                        var until = DateTime.UtcNow.AddSeconds(opt.WatchSeconds);
+                        while (DateTime.UtcNow < until && !File.Exists(scanNow)) Thread.Sleep(250);
+                        try { File.Delete(scanNow); } catch (Exception) { }
+                    }
                     var snap = engine.Scan();
                     Report.WriteCsv(opt.ReportFile, snap);
                     File.WriteAllText(opt.ReportFile + ".summary.txt",
@@ -104,6 +121,7 @@ namespace AntiHvnc
                     return snap.Health == "Red" ? 2 : snap.Health == "Orange" ? 1 : 0;
                 }
                 catch (Exception ex) { File.WriteAllText(opt.ReportFile + ".err.txt", ex.ToString()); return 3; }
+                finally { engine.StopProcessWatch(); }
             }
 
             bool selfTest = !string.IsNullOrEmpty(opt.Screenshot);
