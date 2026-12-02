@@ -1150,6 +1150,10 @@ namespace AntiHvnc
         }
 
         // ------------------------------------------------------------------ main scan
+        /// <summary>Writes a user action (e.g. Block network) to the log file.</summary>
+        public void LogAction(string message) =>
+            Log(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [ACTION    ] " + message);
+
         private EventItem NewEvent(string level, string message)
         {
             var e = new EventItem { Time = DateTime.Now, Level = level, Message = message };

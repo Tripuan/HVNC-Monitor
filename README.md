@@ -242,7 +242,8 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 ## Limits
 
 - It detects **signs** of HVNC on the PC it runs on. It is not an antivirus, and it does not remove anything
-  by itself (the End process button is manual).
+  by itself (End process and Block network are buttons you click; Block network adds a Windows Firewall rule
+  that you can remove in Settings > Blocked programs).
 - Attackers can change ports and rename files. The signature, desktop and parent-process checks matter more
   than the port list.
 - A program running as Administrator or SYSTEM can hide from, or stop, a monitor that runs as a normal user.

@@ -7,7 +7,7 @@ using System.Windows.Media;
 namespace AntiHvnc
 {
     /// <summary>What a button in the guide does. The guide window only reports the choice; MainWindow carries it out.</summary>
-    public enum GuideAction { OpenNetworkSettings, ExportReport, OpenLogs, EndProcess, OpenWindowsSecurity, CopyDetails }
+    public enum GuideAction { OpenNetworkSettings, ExportReport, OpenLogs, EndProcess, OpenWindowsSecurity, CopyDetails, BlockNetwork }
 
     public sealed class GuideStep
     {
@@ -94,7 +94,8 @@ namespace AntiHvnc
                     Title = "Stop the program",
                     Text = "End " + item.Process + " (PID " + item.Pid + "). This only stops it for now: the file stays on disk " +
                            "and may start again after a restart, so continue with the scan below."
-                }.Button("End this program", GuideAction.EndProcess).Button("Copy details", GuideAction.CopyDetails));
+                }.Button("End this program", GuideAction.EndProcess).Button("Block its network", GuideAction.BlockNetwork)
+                 .Button("Copy details", GuideAction.CopyDetails));
 
             steps.Add(new GuideStep
             {

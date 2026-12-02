@@ -116,6 +116,8 @@ namespace AntiHvnc
             BtnVT.Click += (s, e) => CheckVirusTotal();
             BtnTrust.Click += (s, e) => ToggleTrust();
             BtnKill.Click += (s, e) => { if (_selected is Item sel) EndProcess(sel); };
+            BtnBlock.Click += (s, e) => { if (_selected is Item sel) ToggleBlock(sel); };
+            RefreshBlocked();
             BtnGuide.Click += (s, e) => OpenGuide(_selected as Item);
             BtnWhatToDo.Click += (s, e) => OpenGuide(GuideItem());
 
@@ -251,6 +253,7 @@ namespace AntiHvnc
             bool saved = dlg.ShowDialog() == true;
             if (!_opt.IntervalSet) _intervalSeconds = _settings.IntervalClamped;
             if (saved) StatusText.Text = "Settings saved.";
+            if (dlg.BlocksChanged) { RefreshBlocked(); SetSelected(_selected); }
             if (saved && _engine.WatchingStarts) _engine.SetUploadWatch(_settings.WatchUploads);   // on/off right away
             if (saved || dlg.TrustChanged) RequestScan();   // new interval / trust list take effect now
             if (saved && _autoIntelTimer != null) _ = AutoUpdateThreatDataIfDue();   // just turned on: don't wait for the timer
@@ -398,6 +401,53 @@ namespace AntiHvnc
             BtnKill.IsEnabled = it != null && it.Pid > 4;
             BtnGuide.IsEnabled = it != null && it.Level == "Red";
             BtnTrust.Content = hasPath && (it.Signer ?? "").StartsWith("Trusted by you") ? "Remove trust" : "Trust this program";
+            BtnBlock.IsEnabled = hasPath && it.Category != "Desktop";
+            BtnBlock.Content = hasPath && _blocked.Contains(it.Path) ? "Unblock network" : "Block network";
+        }
+
+        // ------------------------------------------------------------------ block network (Windows Firewall rule)
+        private HashSet<string> _blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private void RefreshBlocked()
+        {
+            _blocked = new HashSet<string>(Firewall.List().Select(r => r.Path).Where(p => !string.IsNullOrEmpty(p)), StringComparer.OrdinalIgnoreCase);
+        }
+
+        private void ToggleBlock(Item i)
+        {
+            if (i == null || string.IsNullOrEmpty(i.Path)) return;
+            if (!_engine.IsAdmin)
+            {
+                Message("Blocking a program's network changes Windows Firewall, which needs Administrator rights.\n\nUse \"Restart as Administrator\" first.");
+                return;
+            }
+            string name = System.IO.Path.GetFileName(i.Path);
+            string error;
+            if (_blocked.Contains(i.Path))
+            {
+                if (MessageBox.Show(DialogOwner, "Remove the network block for " + name + "?\n\n" + i.Path + "\n\nIt can connect to the internet again.",
+                        "Unblock network", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                error = Firewall.Unblock(i.Path);
+            }
+            else
+            {
+                string msg = "Block all outgoing network connections of " + name + "?\n\n" + i.Path + "\n\n" +
+                             "This adds a Windows Firewall rule named \"" + Firewall.RuleName(i.Path) + "\". The program keeps running but " +
+                             "cannot connect out any more. Connections that are already open can stay open until the program reconnects: " +
+                             "end the process as well to cut them now.\n\nYou can remove the rule later in Settings > Blocked programs.";
+                string win = Environment.GetEnvironmentVariable("windir");
+                if (!string.IsNullOrEmpty(win) && i.Path.StartsWith(win.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                    msg += "\n\nCAREFUL: this is a Windows program. Blocking it can break Windows features (updates, sign-in, browsing) for every program that uses it.";
+                else if (i.Level == "Green")
+                    msg += "\n\nThis program is trusted (green). Block it only if you know why.";
+                if (MessageBox.Show(DialogOwner, msg, "Block network", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                error = Firewall.Block(i.Path);
+            }
+            RefreshBlocked();
+            if (error != null) { Message(error); return; }
+            StatusText.Text = (_blocked.Contains(i.Path) ? "Blocked the network of " : "Removed the network block of ") + name;
+            _engine.LogAction(StatusText.Text + " (" + i.Path + ")");
+            SetSelected(_selected);
         }
 
         private void RestoreSelection()
@@ -617,6 +667,7 @@ namespace AntiHvnc
                     case GuideAction.ExportReport: ExportReport(); break;
                     case GuideAction.OpenLogs: Directory.CreateDirectory(_engine.LogDir); Process.Start("explorer.exe", "\"" + _engine.LogDir + "\""); break;
                     case GuideAction.EndProcess: if (item != null) EndProcess(item); break;
+                    case GuideAction.BlockNetwork: if (item != null) ToggleBlock(item); break;
                     case GuideAction.CopyDetails: if (item != null) Clipboard.SetText(item.Details); break;
                 }
             }

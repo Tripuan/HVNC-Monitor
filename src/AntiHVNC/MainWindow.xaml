@@ -394,6 +394,8 @@
                     ToolTip="Mark this exact file (by SHA-256) as trusted. If the file ever changes it becomes untrusted again."/>
             <Button x:Name="BtnCopy" Content="Copy details" Margin="6,6,0,0"/>
             <Button x:Name="BtnKill" Content="End process" Margin="6,6,0,0" Background="#5A1D1D" BorderBrush="#8E2A2A"/>
+            <Button x:Name="BtnBlock" Content="Block network" Margin="6,6,0,0" Background="#5A1D1D" BorderBrush="#8E2A2A"
+                    ToolTip="Adds a Windows Firewall rule that blocks this program's outgoing connections (Administrator). Undo it in Settings."/>
           </WrapPanel>
           <TextBox x:Name="DetailsBox" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                    FontFamily="Consolas" FontSize="12" BorderThickness="0" Background="#0D1117" Padding="10"
