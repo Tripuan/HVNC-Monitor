@@ -1030,7 +1030,19 @@ function Get-HvncStartupEntries {
             if ($file.Extension -eq '.lnk' -and $shell) {
                 try {
                     $sc = $shell.CreateShortcut($file.FullName)
-                    if ($sc.TargetPath) { $cmd = '"' + $sc.TargetPath + '"' + $(if ($sc.Arguments) { ' ' + $sc.Arguments } else { '' }) }
+                    $target = $sc.TargetPath
+                    # Windows Installer "advertised" shortcut: TargetPath is only the icon file under %windir%\Installer
+                    if ($target -and $target.StartsWith((Join-Path $env:windir 'Installer') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                        try {
+                            $msi = New-Object -ComObject WindowsInstaller.Installer
+                            $rec = $msi.GetType().InvokeMember('ShortcutTarget', 'GetProperty', $null, $msi, @($file.FullName))
+                            $prod = $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @(1))
+                            $comp = $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @(3))
+                            $real = $msi.GetType().InvokeMember('ComponentPath', 'GetProperty', $null, $msi, @($prod, $comp))
+                            if ($real) { $target = $real }
+                        } catch {}
+                    }
+                    if ($target) { $cmd = '"' + $target + '"' + $(if ($sc.Arguments) { ' ' + $sc.Arguments } else { '' }) }
                 } catch {}
             }
             & $add $f[1] $file.Name $cmd
@@ -1242,14 +1254,21 @@ function Invoke-HvncScan {
     if ($redTotal -gt 0) {
         $snap.Health = 'Red'; $snap.Headline = 'DANGER - suspicious activity found'
     } elseif ($orangeTotal -gt 0) {
-        $snap.Health = 'Orange'; $snap.Headline = 'ATTENTION - some programs are unknown'
+        $snap.Health = 'Orange'
+        $prog = $snap.ProcOrange + $snap.ConnOrange
+        if ($prog -eq 0 -and $snap.StartupOrange -gt 0) {
+            $snap.Headline = 'ATTENTION - {0} {1} unknown (see the Startup tab)' -f $snap.StartupOrange, $(if ($snap.StartupOrange -eq 1) { 'startup entry is' } else { 'startup entries are' })
+        } elseif ($snap.StartupOrange -gt 0) { $snap.Headline = 'ATTENTION - some programs and startup entries are unknown' }
+        else { $snap.Headline = 'ATTENTION - some programs are unknown' }
     } else {
         $snap.Health = 'Green'; $snap.Headline = 'OK - no signs of HVNC or unknown remote access'
     }
     $parts = @(
         ('{0} hidden desktop(s)' -f $snap.HiddenDesktops),
         ('{0} suspicious' -f ($snap.ProcRed + $snap.ConnRed + $snap.StartupRed)),
-        ('{0} unknown' -f ($snap.ProcOrange + $snap.ConnOrange + $snap.StartupOrange)),
+        $(if ($snap.StartupOrange -gt 0) {
+                '{0} unknown ({1} programs / connections, {2} startup)' -f ($snap.ProcOrange + $snap.ConnOrange + $snap.StartupOrange), ($snap.ProcOrange + $snap.ConnOrange), $snap.StartupOrange
+            } else { '{0} unknown' -f ($snap.ProcOrange + $snap.ConnOrange) }),
         ('{0} connections on 443 ({1} trusted)' -f $snap.Web443, $snap.Web443Trusted),
         ('{0} remote-access' -f $snap.RemoteAccess)
     )

@@ -100,6 +100,40 @@ namespace AntiHvnc.Tests
         public void EmptyCommandGivesNothing() => Assert.Null(StartupScan.ResolveTarget("  ", Exists(), Sys));
     }
 
+    public class UnknownHeadlineTests
+    {
+        [Fact]
+        public void OnlyStartupEntriesPointToTheStartupTab()
+        {
+            Assert.Equal("ATTENTION - 3 startup entries are unknown (see the Startup tab)", Engine.OrangeHeadline(0, 3));
+            Assert.Equal("ATTENTION - 1 startup entry is unknown (see the Startup tab)", Engine.OrangeHeadline(0, 1));
+        }
+
+        [Fact]
+        public void ProgramsAloneKeepTheOldHeadline() =>
+            Assert.Equal("ATTENTION - some programs are unknown", Engine.OrangeHeadline(2, 0));
+
+        [Fact]
+        public void BothAreNamed() =>
+            Assert.Equal("ATTENTION - some programs and startup entries are unknown", Engine.OrangeHeadline(2, 3));
+
+        [Fact]
+        public void StatusLineSplitsTheCountOnlyWhenStartupEntriesAreUnknown()
+        {
+            Assert.Equal("2 unknown", Engine.UnknownText(2, 0));
+            Assert.Equal("3 unknown (0 programs / connections, 3 startup)", Engine.UnknownText(0, 3));
+        }
+
+        [Fact]
+        public void InstallerIconPathsAreRecognised()
+        {
+            string win = Environment.GetEnvironmentVariable("windir");
+            Assert.True(StartupScan.IsInstallerIcon(win + @"\Installer\{757135D8-0331-4261-BB15-7F74B7A5E028}\_F0EA.exe"));
+            Assert.False(StartupScan.IsInstallerIcon(@"C:\Program Files (x86)\KDWin\KDWin.exe"));
+            Assert.False(StartupScan.IsInstallerIcon(win + @"\InstallerX\a.exe"));
+        }
+    }
+
     public class StartupItemTests
     {
         private static Item Item(string command)
