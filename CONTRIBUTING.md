@@ -56,6 +56,8 @@ To see red alerts without malware: start the monitor, then run `tests\Run red-th
   screen-streaming check, which the monitor turns off again when it stops; Block network adds an outbound Windows
   Firewall rule for one program after a confirmation, and Settings > Blocked programs removes it).
   Firewall rules live only in `src/AntiHVNC/Firewall.cs`, in the group "HVNC Monitor"; other rules are never touched.
+  The Windows Event Log source "HVNC Monitor" is registered only when the user turns on Event Log output in Settings
+  (and removed when they turn it off); that code lives only in `src/AntiHVNC/History.cs`.
   All network code lives in `src/AntiHVNC/ThreatIntel.cs`.
 - A new detection should explain itself in plain words in the row's reason text, and choose its colour
   carefully: **Red** only for strong HVNC signs, **Orange** for "unusual, check it".

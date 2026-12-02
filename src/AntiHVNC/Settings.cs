@@ -26,6 +26,8 @@ namespace AntiHvnc
         /// <summary>Measure how fast programs upload (screen-streaming check). Off by default: it turns on Windows'
         /// per-connection byte counters, a small change the user must choose. Administrator only.</summary>
         [DataMember(Name = "watchUploads")] public bool WatchUploads;
+        /// <summary>Copy alerts to the Windows Event Log (source "HVNC Monitor"). Off by default; turning it on needs Administrator.</summary>
+        [DataMember(Name = "writeEventLog")] public bool WriteEventLog;
         /// <summary>Seconds between scans (1-60). The --interval option overrides it.</summary>
         [DataMember(Name = "scanIntervalSeconds")] public int ScanIntervalSeconds;
 
@@ -48,6 +50,7 @@ namespace AntiHvnc
             ScanIntervalSeconds = DefaultInterval;
             AutoUpdateThreatData = false;
             WatchUploads = false;
+            WriteEventLog = false;
         }
 
         public AppSettings Clone() => (AppSettings)MemberwiseClone();
@@ -60,6 +63,7 @@ namespace AntiHvnc
             KeepRunningInTray = other.KeepRunningInTray;
             AutoUpdateThreatData = other.AutoUpdateThreatData;
             WatchUploads = other.WatchUploads;
+            WriteEventLog = other.WriteEventLog;
             ScanIntervalSeconds = other.ScanIntervalSeconds;
         }
 

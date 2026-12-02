@@ -11,7 +11,8 @@ Contributor rules: `CONTRIBUTING.md`.
   fingerprints and LOLDrivers driver fingerprints), `ProcessStartWatcher.cs` = 30-minute history of process starts
   (short-lived loaders, parents that already exited), `UploadMonitor.cs` = per-program upload rates from TCP byte
   counters (screen streaming; opt-in in Settings, Administrator only), `Startup.cs` = startup entries (Run keys, Startup
-  folders, scheduled tasks, services; read-only), `MainWindow.xaml(.cs)` = UI, `Program.cs` = CLI options.
+  folders, scheduled tasks, services; read-only), `History.cs` = alert history (`logslerts.jsonl`) and the optional
+  Windows Event Log output, `MainWindow.xaml(.cs)` = UI, `Program.cs` = CLI options.
 - `HvncEngine.ps1` / `HvncMonitorUI.ps1` / `HvncMonitor.ps1`: the original PowerShell version of the same checks
   (fallback and console mode). The threat-data checks (C2 servers, malware files, drivers), the process-start history,
   the memory scan and the screen-streaming check exist only in the exe.
@@ -41,9 +42,11 @@ Only Windows PowerShell 5.1 is installed locally (no `pwsh`).
   (End process, VirusTotal lookup in the browser, trust list, Update threat data, the Start with Windows scheduled task
   in Settings, the daily automatic threat-data update once the user turns it on in Settings, the TCP byte counters
   of the screen-streaming check once the user turns it on in Settings (turned off again on exit), and Block network: an
-  outbound Windows Firewall rule per program, after a confirmation, removable in Settings). Network code lives only in
+  outbound Windows Firewall rule per program, after a confirmation, removable in Settings; and the Windows Event Log
+  source "HVNC Monitor", registered only when the user turns on Event Log output in Settings and removed when they
+  turn it off). Network code lives only in
   `ThreatIntel.cs`; the scheduled task only in `StartupTask.cs`; the byte counters only in `UploadMonitor.cs`; firewall
-  rules only in `Firewall.cs` (group "HVNC Monitor"; it never touches other rules).
+  rules only in `Firewall.cs` (group "HVNC Monitor"; it never touches other rules); the Event Log only in `History.cs`.
 - **P/Invoke:** `W` (Unicode) functions, `SafeHandle` for handles, check every return value.
 - **Colours:** Red only for strong HVNC signs; Orange for "unusual, check it"; Green / Gray for explanations.
   Every reason is a plain-words sentence the user can understand.
