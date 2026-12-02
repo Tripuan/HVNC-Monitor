@@ -346,7 +346,7 @@
         <TabItem x:Name="TabEvents" Header="Alerts timeline">
           <DataGrid x:Name="GridEvents">
             <DataGrid.Columns>
-              <DataGridTextColumn Header="Time" Binding="{Binding TimeText}" Width="80"/>
+              <DataGridTextColumn Header="Time" Binding="{Binding TimeText}" SortMemberPath="Time" Width="100"/>
               <DataGridTemplateColumn Header="Level" CellTemplate="{StaticResource LevelPill}" Width="112"/>
               <DataGridTextColumn Header="What happened" Binding="{Binding Message}" Width="*"/>
             </DataGrid.Columns>

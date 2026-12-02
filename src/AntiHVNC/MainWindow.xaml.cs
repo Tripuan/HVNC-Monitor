@@ -124,11 +124,13 @@ namespace AntiHvnc
             SetSelected(null);
             _settings = AppSettings.Load(_engine.BaseDir);
             _intervalSeconds = _opt.IntervalSet ? _opt.Interval : _settings.IntervalClamped;
+            LoadHistory();
             if (string.IsNullOrEmpty(_opt.Screenshot))
             {
                 CreateTray();
                 StartAutoUpdateChecks();
                 _engine.WatchUploads = _settings.WatchUploads || _opt.WatchUploads;   // screen-streaming check: only when chosen
+                _engine.WriteEventLog = _settings.WriteEventLog;
                 _engine.StartProcessWatch();   // remembers short-lived processes and exited parents between scans
             }
 
@@ -253,6 +255,7 @@ namespace AntiHvnc
             bool saved = dlg.ShowDialog() == true;
             if (!_opt.IntervalSet) _intervalSeconds = _settings.IntervalClamped;
             if (saved) StatusText.Text = "Settings saved.";
+            if (saved) _engine.WriteEventLog = _settings.WriteEventLog;
             if (dlg.BlocksChanged) RefreshBlocked();
             if (saved && _engine.WatchingStarts) _engine.SetUploadWatch(_settings.WatchUploads);   // on/off right away
             if (saved || dlg.TrustChanged) RequestScan();   // new interval / trust list take effect now
@@ -403,6 +406,19 @@ namespace AntiHvnc
             BtnTrust.Content = hasPath && (it.Signer ?? "").StartsWith("Trusted by you") ? "Remove trust" : "Trust this program";
             BtnBlock.IsEnabled = hasPath && it.Category != "Desktop";
             BtnBlock.Content = hasPath && _blocked.Contains(it.Path) ? "Unblock network" : "Block network";
+        }
+
+        /// <summary>Alerts from earlier runs (logs\alerts.jsonl), shown in the timeline below this run's alerts.</summary>
+        private void LoadHistory()
+        {
+            try
+            {
+                var old = AlertHistory.Load(_engine.LogDir, 2000);
+                if (old.Count == 0) return;
+                old.Add(new EventItem { Time = DateTime.Now, Level = "Gray", Message = "Alerts from before this start (kept in logs\\alerts.jsonl) are below this line" });
+                UiSync.Prepend(_colEvt, old, 2001);
+            }
+            catch (Exception) { }
         }
 
         // ------------------------------------------------------------------ block network (Windows Firewall rule)

@@ -13,7 +13,8 @@ namespace AntiHvnc
         private readonly Engine _engine;
         private readonly string _baseDir, _exePath;
         private readonly bool _isAdmin;
-        private readonly CheckBox _start, _red, _orange, _tray, _autoIntel, _uploads;
+        private readonly CheckBox _start, _red, _orange, _tray, _autoIntel, _uploads, _eventLog;
+        private readonly bool _eventLogWas;
         private readonly TextBlock _startNote;
         private readonly bool _startWas;
         private readonly ComboBox _interval;
@@ -98,6 +99,18 @@ namespace AntiHvnc
             _orange = Check("Also notify me about new UNKNOWN (orange) programs", settings.NotifyOrange);
             panel.Children.Add(_red);
             panel.Children.Add(_orange);
+            _eventLog = Check("Also write alerts to the Windows Event Log", settings.WriteEventLog && EventLogOutput.SourceExists());
+            _eventLogWas = _eventLog.IsChecked == true;
+            panel.Children.Add(_eventLog);
+            panel.Children.Add(Note("For companies that collect alerts in their monitoring: Application log, source \"" + EventLogOutput.Source +
+                                    "\" (event 1001 = suspicious, 1002 = unknown, 1003 = information). Turning it on registers that source " +
+                                    "with Windows; turning it off removes it again. Everyone who uses this PC can read the Event Log, and alerts " +
+                                    "name programs and their folders. The Alerts timeline itself is always kept in logs\\alerts.jsonl."));
+            if (!isAdmin)
+            {
+                _eventLog.IsEnabled = false;
+                panel.Children.Add(Note("Changing this needs Administrator rights: use \"Restart as Administrator\" first.", Warn));
+            }
 
             panel.Children.Add(Heading("Threat data"));
             _autoIntel = Check("Update the threat data automatically once a day", settings.AutoUpdateThreatData);
@@ -265,6 +278,15 @@ namespace AntiHvnc
             updated.NotifyOrange = _orange.IsChecked == true;
             updated.AutoUpdateThreatData = _autoIntel.IsChecked == true;
             updated.WatchUploads = _uploads.IsChecked == true;
+            // Event Log: register / remove the source first (Administrator); keep the setting in step with what happened
+            bool wantLog = _eventLog.IsChecked == true;
+            if (_eventLog.IsEnabled && wantLog != _eventLogWas)
+            {
+                string err = wantLog ? EventLogOutput.Enable() : EventLogOutput.Disable();
+                if (err != null) { MessageBox.Show(this, err, Title); wantLog = _eventLogWas; }
+                else _engine.LogAction(wantLog ? "Turned on Event Log output (source registered)" : "Turned off Event Log output (source removed)");
+            }
+            updated.WriteEventLog = wantLog;
             if (_interval.IsEnabled && _interval.SelectedItem is ComboBoxItem sel) updated.ScanIntervalSeconds = (int)sel.Tag;
             try { updated.Save(_baseDir); }
             catch (Exception ex) { MessageBox.Show(this, "Could not save the settings:\n" + ex.Message, Title); return; }

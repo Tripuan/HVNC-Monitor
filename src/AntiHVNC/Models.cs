@@ -101,7 +101,8 @@ namespace AntiHvnc
         public DateTime Time { get; set; }
         public string Level { get; set; }
         public string Message { get; set; }
-        public string TimeText => Time.ToString("HH:mm:ss");
+        /// <summary>Time of day for today's alerts; with the date for older ones (the timeline keeps earlier runs).</summary>
+        public string TimeText => Time.Date == DateTime.Today ? Time.ToString("HH:mm:ss") : Time.ToString("dd MMM HH:mm");
         public string LevelText
         {
             get

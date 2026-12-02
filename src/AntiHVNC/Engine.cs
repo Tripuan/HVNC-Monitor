@@ -1158,8 +1158,14 @@ namespace AntiHvnc
         {
             var e = new EventItem { Time = DateTime.Now, Level = level, Message = message };
             Log(e.Time.ToString("yyyy-MM-dd HH:mm:ss") + " [" + e.LevelText.PadRight(10) + "] " + message);
+            try { AlertHistory.Append(LogDir, e); } catch (Exception) { }   // the timeline survives restarts
+            if (WriteEventLog) EventLogOutput.Write(e);
             return e;
         }
+
+        /// <summary>Also copy each alert to the Windows Event Log (Settings; off by default).</summary>
+        public bool WriteEventLog { get => _writeEventLog; set => _writeEventLog = value; }
+        private volatile bool _writeEventLog;
 
         public Snapshot Scan()
         {
