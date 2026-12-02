@@ -253,7 +253,7 @@ namespace AntiHvnc
             bool saved = dlg.ShowDialog() == true;
             if (!_opt.IntervalSet) _intervalSeconds = _settings.IntervalClamped;
             if (saved) StatusText.Text = "Settings saved.";
-            if (dlg.BlocksChanged) { RefreshBlocked(); SetSelected(_selected); }
+            if (dlg.BlocksChanged) RefreshBlocked();
             if (saved && _engine.WatchingStarts) _engine.SetUploadWatch(_settings.WatchUploads);   // on/off right away
             if (saved || dlg.TrustChanged) RequestScan();   // new interval / trust list take effect now
             if (saved && _autoIntelTimer != null) _ = AutoUpdateThreatDataIfDue();   // just turned on: don't wait for the timer
@@ -408,14 +408,26 @@ namespace AntiHvnc
         // ------------------------------------------------------------------ block network (Windows Firewall rule)
         private HashSet<string> _blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>Reads this monitor's firewall rules off the UI thread (a PC can have many rules), then updates the button.</summary>
         private void RefreshBlocked()
         {
-            _blocked = new HashSet<string>(Firewall.List().Select(r => r.Path).Where(p => !string.IsNullOrEmpty(p)), StringComparer.OrdinalIgnoreCase);
+            System.Threading.Tasks.Task.Run(() => BlockedPaths()).ContinueWith(t =>
+            {
+                if (t.Status != System.Threading.Tasks.TaskStatus.RanToCompletion) return;
+                _blocked = t.Result;
+                SetSelected(_selected);
+            }, System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
         }
 
-        private void ToggleBlock(Item i)
+        private static HashSet<string> BlockedPaths() =>
+            new HashSet<string>(Firewall.List().Select(r => r.Path).Where(p => !string.IsNullOrEmpty(p)), StringComparer.OrdinalIgnoreCase);
+
+        /// <param name="blockOnly">From the red-alert guide: never unblock, only block.</param>
+        private void ToggleBlock(Item i, bool blockOnly = false)
         {
-            if (i == null || string.IsNullOrEmpty(i.Path)) return;
+            if (i == null) return;
+            if (string.IsNullOrEmpty(i.Path)) { Message("This row has no program file, so its network cannot be blocked."); return; }
+            if (blockOnly && _blocked.Contains(i.Path)) { Message(System.IO.Path.GetFileName(i.Path) + " is already blocked from the network."); return; }
             if (!_engine.IsAdmin)
             {
                 Message("Blocking a program's network changes Windows Firewall, which needs Administrator rights.\n\nUse \"Restart as Administrator\" first.");
@@ -443,7 +455,8 @@ namespace AntiHvnc
                 if (MessageBox.Show(DialogOwner, msg, "Block network", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
                 error = Firewall.Block(i.Path);
             }
-            RefreshBlocked();
+            _blocked = BlockedPaths();
+            SetSelected(_selected);
             if (error != null) { Message(error); return; }
             StatusText.Text = (_blocked.Contains(i.Path) ? "Blocked the network of " : "Removed the network block of ") + name;
             _engine.LogAction(StatusText.Text + " (" + i.Path + ")");
@@ -667,7 +680,7 @@ namespace AntiHvnc
                     case GuideAction.ExportReport: ExportReport(); break;
                     case GuideAction.OpenLogs: Directory.CreateDirectory(_engine.LogDir); Process.Start("explorer.exe", "\"" + _engine.LogDir + "\""); break;
                     case GuideAction.EndProcess: if (item != null) EndProcess(item); break;
-                    case GuideAction.BlockNetwork: if (item != null) ToggleBlock(item); break;
+                    case GuideAction.BlockNetwork: if (item != null) ToggleBlock(item, blockOnly: true); break;
                     case GuideAction.CopyDetails: if (item != null) Clipboard.SetText(item.Details); break;
                 }
             }

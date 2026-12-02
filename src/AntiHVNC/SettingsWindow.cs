@@ -196,10 +196,25 @@ namespace AntiHvnc
             _remove.IsEnabled = false;
         }
 
+        /// <summary>Reads the firewall off the UI thread (a PC can have many rules), then shows this monitor's rules.</summary>
         private void FillBlocked()
         {
             _blockedList.Items.Clear();
-            foreach (var r in Firewall.List())
+            _blockedList.Items.Add(new ListBoxItem { Content = new TextBlock { Text = "Reading Windows Firewall...", Foreground = Dim }, IsEnabled = false });
+            _unblock.IsEnabled = false;
+            System.Threading.Tasks.Task.Run(() => { var l = Firewall.List(out string e); return Tuple.Create(l, e); })
+                .ContinueWith(t => ShowBlocked(t.Result.Item1, t.Result.Item2), System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        private void ShowBlocked(System.Collections.Generic.List<BlockRule> rules, string error)
+        {
+            _blockedList.Items.Clear();
+            if (error != null)
+            {
+                _blockedList.Items.Add(new ListBoxItem { Content = new TextBlock { Text = error, Foreground = Warn, TextWrapping = TextWrapping.Wrap, Width = 520 }, IsEnabled = false });
+                return;
+            }
+            foreach (var r in rules)
             {
                 var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 3, 2, 3), Width = 520 };
                 text.Inlines.Add(new System.Windows.Documents.Run(r.Path ?? "(no program)"));
