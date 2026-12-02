@@ -54,6 +54,29 @@ jobs:
           }
           Get-Content report.csv.summary.txt
 
+      # Opens the real window (and the Settings window) with the built-in self-test, which saves a screenshot and exits.
+      # Catches crashes on start that unit tests and report mode cannot see.
+      - name: Smoke test (window and Settings open)
+        shell: pwsh
+        run: |
+          $exe = "src/AntiHVNC/bin/Release/AntiHVNC.exe"
+          foreach ($run in @(@('window.png'), @('settings.png', '--screenshot-settings'))) {
+            $png = "$PWD/$($run[0])"
+            $argv = @('--no-elevate', '--separate-instance', '--screenshot', "`"$png`"", '--screenshot-seconds', '5') + @($run | Select-Object -Skip 1)
+            $p = Start-Process $exe -ArgumentList $argv -PassThru
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$($run[0]): the window did not close by itself" }
+            Write-Host "$($run[0]): exit code $($p.ExitCode)"
+            if ($p.ExitCode -ne 0 -or -not (Test-Path $png)) { throw "$($run[0]): the window crashed or saved no screenshot (exit $($p.ExitCode))" }
+          }
+
+      - name: Upload window screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: window-screenshots
+          path: '*.png'
+          if-no-files-found: ignore
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7
