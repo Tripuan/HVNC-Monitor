@@ -1150,6 +1150,19 @@ namespace AntiHvnc
         }
 
         // ------------------------------------------------------------------ main scan
+        /// <summary>Orange headline that says where the unknown items are (programs / connections, or startup entries).</summary>
+        public static string OrangeHeadline(int programs, int startup)
+        {
+            if (programs == 0 && startup > 0)
+                return "ATTENTION - " + startup + (startup == 1 ? " startup entry is" : " startup entries are") + " unknown (see the Startup tab)";
+            if (startup > 0) return "ATTENTION - some programs and startup entries are unknown";
+            return "ATTENTION - some programs are unknown";
+        }
+
+        /// <summary>"N unknown" for the status line, split up when startup entries are among them.</summary>
+        public static string UnknownText(int programs, int startup) =>
+            (programs + startup) + " unknown" + (startup > 0 ? " (" + programs + " programs / connections, " + startup + " startup)" : "");
+
         /// <summary>Writes a user action (e.g. Block network) to the log file.</summary>
         public void LogAction(string message) =>
             Log(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [ACTION    ] " + message);
@@ -1339,13 +1352,13 @@ namespace AntiHvnc
             int redTotal = snap.ProcRed + snap.ConnRed + snap.HiddenDesktops + snap.StartupRed;
             int orangeTotal = snap.ProcOrange + snap.ConnOrange + snap.StartupOrange;
             if (redTotal > 0) { snap.Health = "Red"; snap.Headline = "DANGER - suspicious activity found"; }
-            else if (orangeTotal > 0) { snap.Health = "Orange"; snap.Headline = "ATTENTION - some programs are unknown"; }
+            else if (orangeTotal > 0) { snap.Health = "Orange"; snap.Headline = OrangeHeadline(snap.ProcOrange + snap.ConnOrange, snap.StartupOrange); }
             else { snap.Health = "Green"; snap.Headline = "OK - no signs of HVNC or unknown remote access"; }
 
             snap.Subline = string.Join("   |   ",
                 snap.HiddenDesktops + " hidden desktop(s)",
                 (snap.ProcRed + snap.ConnRed + snap.StartupRed) + " suspicious",
-                (snap.ProcOrange + snap.ConnOrange + snap.StartupOrange) + " unknown",
+                UnknownText(snap.ProcOrange + snap.ConnOrange, snap.StartupOrange),
                 snap.Web443 + " connections on 443 (" + snap.Web443Trusted + " trusted)",
                 snap.RemoteAccess + " remote-access");
             if (snap.KnownBadFiles > 0)

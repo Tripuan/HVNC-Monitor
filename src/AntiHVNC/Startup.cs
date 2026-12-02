@@ -127,6 +127,8 @@ namespace AntiHvnc
                 dynamic d = sc;
                 string target = d.TargetPath, args = d.Arguments;
                 if (string.IsNullOrEmpty(target)) return null;
+                // Windows Installer "advertised" shortcut: TargetPath is only the icon file under %windir%\Installer
+                if (IsInstallerIcon(target)) target = AdvertisedTarget(lnk) ?? target;
                 return Quote(target) + (string.IsNullOrEmpty(args) ? "" : " " + args);
             }
             catch (Exception) { return null; }
@@ -134,6 +136,38 @@ namespace AntiHvnc
             {
                 if (sc != null && Marshal.IsComObject(sc)) Marshal.ReleaseComObject(sc);
                 if (shell != null && Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
+            }
+        }
+
+        internal static bool IsInstallerIcon(string target)
+        {
+            string win = Environment.GetEnvironmentVariable("windir");
+            return !string.IsNullOrEmpty(win) && target != null &&
+                   target.StartsWith(Path.Combine(win, "Installer") + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The real program of a Windows Installer advertised shortcut (Windows Installer's own API, read-only).</summary>
+        private static string AdvertisedTarget(string lnk)
+        {
+            object inst = null, rec = null;
+            try
+            {
+                var t = Type.GetTypeFromProgID("WindowsInstaller.Installer");
+                if (t == null) return null;
+                inst = Activator.CreateInstance(t);
+                rec = t.InvokeMember("ShortcutTarget", System.Reflection.BindingFlags.GetProperty, null, inst, new object[] { lnk });
+                var rt = rec.GetType();
+                string product = rt.InvokeMember("StringData", System.Reflection.BindingFlags.GetProperty, null, rec, new object[] { 1 }) as string;
+                string component = rt.InvokeMember("StringData", System.Reflection.BindingFlags.GetProperty, null, rec, new object[] { 3 }) as string;
+                if (string.IsNullOrEmpty(product) || string.IsNullOrEmpty(component)) return null;
+                string path = t.InvokeMember("ComponentPath", System.Reflection.BindingFlags.GetProperty, null, inst, new object[] { product, component }) as string;
+                return string.IsNullOrEmpty(path) ? null : path;
+            }
+            catch (Exception) { return null; }
+            finally
+            {
+                if (rec != null && Marshal.IsComObject(rec)) Marshal.ReleaseComObject(rec);
+                if (inst != null && Marshal.IsComObject(inst)) Marshal.ReleaseComObject(inst);
             }
         }
 
