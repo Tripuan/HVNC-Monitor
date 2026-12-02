@@ -17,8 +17,11 @@ namespace AntiHvnc
         private readonly TextBlock _startNote;
         private readonly bool _startWas;
         private readonly ComboBox _interval;
-        private readonly ListBox _trusted;
-        private readonly Button _remove;
+        private readonly ListBox _trusted, _blockedList;
+        private readonly Button _remove, _unblock;
+
+        /// <summary>True when a network block was removed here (the main window refreshes its button).</summary>
+        public bool BlocksChanged { get; private set; }
 
         /// <summary>True when a program was removed from the trusted list (takes effect even on Cancel).</summary>
         public bool TrustChanged { get; private set; }
@@ -118,6 +121,23 @@ namespace AntiHvnc
             panel.Children.Add(_remove);
             TrustListReady = LoadTrustedAsync();
 
+            panel.Children.Add(Heading("Blocked programs"));
+            panel.Children.Add(Note("Programs whose outgoing connections you blocked with \"Block network\" (Windows Firewall rules in the group \"" +
+                                    Firewall.Group + "\"). Removing one lets it connect again.", null, 0));
+            _blockedList = new ListBox
+            {
+                Height = 80, Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1B, 0x22)), Foreground = Fg,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x36, 0x3D)), Margin = new Thickness(0, 4, 0, 6)
+            };
+            ScrollViewer.SetHorizontalScrollBarVisibility(_blockedList, ScrollBarVisibility.Disabled);
+            _blockedList.SelectionChanged += (s, e) => _unblock.IsEnabled = _isAdmin && _blockedList.SelectedItem is ListBoxItem it && it.Tag is string;
+            panel.Children.Add(_blockedList);
+            _unblock = new Button { Content = "Remove block", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = false };
+            _unblock.Click += (s, e) => RemoveBlock();
+            panel.Children.Add(_unblock);
+            if (!isAdmin) panel.Children.Add(Note("Removing a block needs Administrator rights: use \"Restart as Administrator\" first.", Warn));
+            FillBlocked();
+
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
             var save = new Button { Content = "Save", MinWidth = 90, Padding = new Thickness(10, 4, 10, 4), IsDefault = true };
             var cancel = new Button { Content = "Cancel", MinWidth = 90, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
@@ -125,7 +145,9 @@ namespace AntiHvnc
             buttons.Children.Add(save);
             buttons.Children.Add(cancel);
             panel.Children.Add(buttons);
-            Content = panel;
+            // small screens: scroll instead of pushing Save off the screen
+            MaxHeight = SystemParameters.WorkArea.Height;
+            Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         }
 
         /// <summary>Hashes the trusted files off the UI thread (they may be big or on a slow drive), then shows them.</summary>
@@ -172,6 +194,49 @@ namespace AntiHvnc
             }
             if (_trusted.Items.Count == 0) ShowPlaceholder("No trusted programs.");
             _remove.IsEnabled = false;
+        }
+
+        /// <summary>Reads the firewall off the UI thread (a PC can have many rules), then shows this monitor's rules.</summary>
+        private void FillBlocked()
+        {
+            _blockedList.Items.Clear();
+            _blockedList.Items.Add(new ListBoxItem { Content = new TextBlock { Text = "Reading Windows Firewall...", Foreground = Dim }, IsEnabled = false });
+            _unblock.IsEnabled = false;
+            System.Threading.Tasks.Task.Run(() => { var l = Firewall.List(out string e); return Tuple.Create(l, e); })
+                .ContinueWith(t => ShowBlocked(t.Result.Item1, t.Result.Item2), System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        private void ShowBlocked(System.Collections.Generic.List<BlockRule> rules, string error)
+        {
+            _blockedList.Items.Clear();
+            if (error != null)
+            {
+                _blockedList.Items.Add(new ListBoxItem { Content = new TextBlock { Text = error, Foreground = Warn, TextWrapping = TextWrapping.Wrap, Width = 520 }, IsEnabled = false });
+                return;
+            }
+            foreach (var r in rules)
+            {
+                var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 3, 2, 3), Width = 520 };
+                text.Inlines.Add(new System.Windows.Documents.Run(r.Path ?? "(no program)"));
+                text.Inlines.Add(new System.Windows.Documents.LineBreak());
+                text.Inlines.Add(new System.Windows.Documents.Run(r.Name) { Foreground = Dim, FontSize = 12 });
+                _blockedList.Items.Add(new ListBoxItem { Content = text, Tag = r.Name });
+            }
+            if (_blockedList.Items.Count == 0)
+                _blockedList.Items.Add(new ListBoxItem { Content = new TextBlock { Text = "No blocked programs.", Foreground = Dim }, IsEnabled = false });
+            _unblock.IsEnabled = false;
+        }
+
+        private void RemoveBlock()
+        {
+            if (!(_blockedList.SelectedItem is ListBoxItem item) || !(item.Tag is string rule)) return;
+            if (MessageBox.Show(this, "Remove this network block? The program can connect again.\n\n" + rule, Title,
+                    MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            string error = Firewall.Remove(rule);
+            if (error != null) { MessageBox.Show(this, error, Title); return; }
+            _engine.LogAction("Removed the network block rule \"" + rule + "\"");
+            BlocksChanged = true;
+            FillBlocked();
         }
 
         private void RemoveSelected()

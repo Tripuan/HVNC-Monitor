@@ -39,9 +39,11 @@ Only Windows PowerShell 5.1 is installed locally (no `pwsh`).
   Framework `<Reference>`s are fine; the test project may use packages.
 - **Read-only and offline by default.** No network calls and no system changes, except user-initiated actions
   (End process, VirusTotal lookup in the browser, trust list, Update threat data, the Start with Windows scheduled task
-  in Settings, the daily automatic threat-data update once the user turns it on in Settings, and the TCP byte counters
-  of the screen-streaming check once the user turns it on in Settings; they are turned off again on exit). Network code
-  lives only in `ThreatIntel.cs`; the scheduled task only in `StartupTask.cs`; the byte counters only in `UploadMonitor.cs`.
+  in Settings, the daily automatic threat-data update once the user turns it on in Settings, the TCP byte counters
+  of the screen-streaming check once the user turns it on in Settings (turned off again on exit), and Block network: an
+  outbound Windows Firewall rule per program, after a confirmation, removable in Settings). Network code lives only in
+  `ThreatIntel.cs`; the scheduled task only in `StartupTask.cs`; the byte counters only in `UploadMonitor.cs`; firewall
+  rules only in `Firewall.cs` (group "HVNC Monitor"; it never touches other rules).
 - **P/Invoke:** `W` (Unicode) functions, `SafeHandle` for handles, check every return value.
 - **Colours:** Red only for strong HVNC signs; Orange for "unusual, check it"; Green / Gray for explanations.
   Every reason is a plain-words sentence the user can understand.
