@@ -1,11 +1,11 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Anti-HVNC Monitor - live window showing PC health, hidden desktops, and which programs use
+    HVNC Monitor - live window showing PC health, hidden desktops, and which programs use
     port 443 and remote-access ports. Green = trusted, Orange = unknown, Red = suspicious.
 
 .EXAMPLE
-    Double-click "Start Anti-HVNC Monitor.cmd"   (asks for Administrator, recommended)
+    Double-click "Start HVNC Monitor.cmd"   (asks for Administrator, recommended)
 .EXAMPLE
     powershell -STA -ExecutionPolicy Bypass -File .\HvncMonitorUI.ps1
 #>
@@ -43,7 +43,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Anti-HVNC Monitor" Height="860" Width="1380" MinWidth="1000" MinHeight="640"
+        Title="HVNC Monitor" Height="860" Width="1380" MinWidth="1000" MinHeight="640"
         Background="#0D1117" Foreground="#E6EDF3" FontFamily="Segoe UI" FontSize="13"
         WindowStartupLocation="CenterScreen">
   <Window.Resources>
@@ -568,7 +568,7 @@ function Update-Ui($Snap) {
     $ui.HealthIcon.FontSize = $(if ($icon -eq 'OK') { 20 } else { 30 })
     $ui.HealthTitle.Text = $Snap.Headline
     $ui.HealthSub.Text = $Snap.Subline
-    $window.Title = 'Anti-HVNC Monitor - ' + $Snap.Headline
+    $window.Title = 'HVNC Monitor - ' + $Snap.Headline
 
     # tiles
     if ($Snap.HiddenDesktops -gt 0) { Set-Tile 'T1' $Snap.HiddenDesktops 'Red' 'HVNC sign - see the Desktops tab' }
@@ -664,7 +664,7 @@ $ui.BtnVT.Add_Click({
     try {
         $hash = (Get-FileHash -LiteralPath $i.Path -Algorithm SHA256 -ErrorAction Stop).Hash
         Start-Process ('https://www.virustotal.com/gui/file/' + $hash)
-    } catch { [Windows.MessageBox]::Show("Could not read the file:`n$($_.Exception.Message)", 'Anti-HVNC Monitor') | Out-Null }
+    } catch { [Windows.MessageBox]::Show("Could not read the file:`n$($_.Exception.Message)", 'HVNC Monitor') | Out-Null }
 })
 $ui.BtnTrust.Add_Click({
     $i = $script:Selected
@@ -680,7 +680,7 @@ $ui.BtnTrust.Add_Click({
             $ui.StatusText.Text = "Trusted: $($i.Path)"
         }
         $sync.ScanNow = $true
-    } catch { [Windows.MessageBox]::Show("Could not update the trust list:`n$($_.Exception.Message)", 'Anti-HVNC Monitor') | Out-Null }
+    } catch { [Windows.MessageBox]::Show("Could not update the trust list:`n$($_.Exception.Message)", 'HVNC Monitor') | Out-Null }
 })
 $ui.BtnKill.Add_Click({
     $i = $script:Selected
@@ -688,7 +688,7 @@ $ui.BtnKill.Add_Click({
     $msg = "End process $($i.Process) (PID $($i.Pid))?`n`n$($i.Path)`n`nUnsaved work in that program will be lost. This does not remove malware from the disk - run a full antivirus scan as well."
     if ([Windows.MessageBox]::Show($msg, 'End process', 'YesNo', 'Warning') -ne 'Yes') { return }
     try { Stop-Process -Id $i.Pid -Force -ErrorAction Stop; $ui.StatusText.Text = "Ended $($i.Process) (PID $($i.Pid))"; $sync.ScanNow = $true }
-    catch { [Windows.MessageBox]::Show("Could not end the process:`n$($_.Exception.Message)`n`nTry 'Restart as Administrator'.", 'Anti-HVNC Monitor') | Out-Null }
+    catch { [Windows.MessageBox]::Show("Could not end the process:`n$($_.Exception.Message)`n`nTry 'Restart as Administrator'.", 'HVNC Monitor') | Out-Null }
 })
 
 $window.Add_Closing({ $sync.Stop = $true; $timer.Stop() })

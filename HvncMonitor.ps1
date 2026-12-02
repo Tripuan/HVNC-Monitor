@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Console version of the Anti-HVNC monitor (same engine as the window, HvncMonitorUI.ps1).
+    Console version of the HVNC Monitor (same engine as the window, HvncMonitorUI.ps1).
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\HvncMonitor.ps1            # watch continuously
@@ -29,7 +29,7 @@ function Show-Events($Snap) {
 }
 
 Write-Host ''
-Write-Host '=== Anti-HVNC monitor (console) ===' -ForegroundColor Cyan
+Write-Host '=== HVNC Monitor (console) ===' -ForegroundColor Cyan
 Write-Host 'First scan checks every running program and can take up to a minute...' -ForegroundColor DarkGray
 $snap = Invoke-HvncScan
 Show-Events $snap

@@ -355,7 +355,7 @@ namespace AntiHvnc
             else if (IsSelf(p))
             {
                 // This monitor mentions CreateDesktop / SetThreadDesktop in its own code, so the file scan would flag it.
-                s.Base = "Green"; s.Signer = "Anti-HVNC Monitor (this program)";
+                s.Base = "Green"; s.Signer = "HVNC Monitor (this program)";
                 reasons.Add(new Reason("Green", "This monitor itself (same file as the running copy)"));
             }
             else if (!string.IsNullOrEmpty(p.Path))
@@ -904,7 +904,7 @@ namespace AntiHvnc
             }
             else if (IsSelfFile(path))
             {
-                baseLevel = "Green"; signer = "Anti-HVNC Monitor (this program)";
+                baseLevel = "Green"; signer = "HVNC Monitor (this program)";
                 reasons.Add(new Reason("Green", "This monitor itself (Start with Windows)"));
             }
             else

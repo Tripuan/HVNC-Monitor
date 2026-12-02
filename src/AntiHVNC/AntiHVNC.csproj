@@ -14,8 +14,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>AntiHVNC.ico</ApplicationIcon>
     <Version>1.0.0</Version>
-    <Product>Anti-HVNC Monitor</Product>
-    <AssemblyTitle>Anti-HVNC Monitor</AssemblyTitle>
+    <Product>HVNC Monitor</Product>
+    <AssemblyTitle>HVNC Monitor</AssemblyTitle>
     <Description>Live monitor for hidden desktops (HVNC), port 443 and remote-access connections.</Description>
     <Copyright>Copyright (c) 2026 Tripuan. MIT License.</Copyright>
     <Authors>Tripuan</Authors>

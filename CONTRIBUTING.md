@@ -55,6 +55,8 @@ To see red alerts without malware: start the monitor, then run `tests\Run red-th
   threat-data update runs only after the user turns it on in Settings, and so do the TCP byte counters of the
   screen-streaming check, which the monitor turns off again when it stops; Block network adds an outbound Windows
   Firewall rule for one program after a confirmation, and Settings > Blocked programs removes it).
+  Every such change must also be listed, with how to undo it, in [CODE_SIGNING.md](CODE_SIGNING.md) (the code signing
+  policy that SignPath Foundation requires).
   Firewall rules live only in `src/AntiHVNC/Firewall.cs`, in the group "HVNC Monitor"; other rules are never touched.
   The Windows Event Log source "HVNC Monitor" is registered only when the user turns on Event Log output in Settings
   (and removed when they turn it off); that code lives only in `src/AntiHVNC/History.cs`. Deleting the exe leaves a registered source behind: turn the

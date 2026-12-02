@@ -66,4 +66,8 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/AntiHVNC.exe dist/AntiHVNC.exe.sha256 --title "Anti-HVNC Monitor ${{ github.ref_name }}" --generate-notes --verify-tag
+        # every release's notes link the code signing policy (a SignPath Foundation requirement)
+        run: >-
+          gh release create "${{ github.ref_name }}" dist/AntiHVNC.exe dist/AntiHVNC.exe.sha256
+          --title "HVNC Monitor ${{ github.ref_name }}" --generate-notes --verify-tag
+          --notes "[Code signing policy](https://github.com/${{ github.repository }}/blob/main/CODE_SIGNING.md) · Check the download: the SHA-256 of AntiHVNC.exe is in AntiHVNC.exe.sha256."

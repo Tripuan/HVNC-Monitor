@@ -98,7 +98,7 @@ change ports, so the program and signature checks matter more than the port.
 | File | What it is |
 |---|---|
 | `AntiHVNC.exe` | **The program.** One file, double-click to run. Needs nothing installed (uses .NET Framework 4.8, built into Windows 10 / 11). Copy it anywhere; it keeps `logs\`, `trusted.json` and `settings.json` next to itself. If you move it after turning on Start with Windows, open Settings once from the new place and save to re-point the task. |
-| `Start Anti-HVNC Monitor.cmd` | Starts `AntiHVNC.exe` (or the PowerShell version if the exe is missing). |
+| `Start HVNC Monitor.cmd` | Starts `AntiHVNC.exe` (or the PowerShell version if the exe is missing). |
 | `src\AntiHVNC\` | C# source of the exe (`Engine.cs` = the checks above, `Native.cs` = Windows API calls, `MainWindow.xaml` = the window). |
 | `build.cmd` | Rebuilds `AntiHVNC.exe` from `src\` (needs the .NET SDK). |
 | `HvncEngine.ps1`, `HvncMonitorUI.ps1`, `HvncMonitor.ps1` | The original PowerShell version (same checks, except the threat-data checks, which are exe only). Kept as a fallback and for the console mode. |

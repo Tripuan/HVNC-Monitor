@@ -1,5 +1,5 @@
 @echo off
-rem Harmless test: makes the Anti-HVNC Monitor turn RED for 60 seconds, then cleans everything up.
+rem Harmless test: makes the HVNC Monitor turn RED for 60 seconds, then cleans everything up.
 rem Open the monitor first, then double-click this file and watch the monitor.
 rem Pick scenarios: "Run red-threat test.cmd" HiddenDesktop,RatPorts
 set SCEN=%~1

@@ -48,6 +48,7 @@ Only Windows PowerShell 5.1 is installed locally (no `pwsh`).
   turn it off). Network code lives only in
   `ThreatIntel.cs`; the scheduled task only in `StartupTask.cs`; the byte counters only in `UploadMonitor.cs`; firewall
   rules only in `Firewall.cs` (group "HVNC Monitor"; it never touches other rules); the Event Log only in `History.cs`.
+  A new system change or network use must also be listed in `CODE_SIGNING.md` (the code signing policy).
 - **P/Invoke:** `W` (Unicode) functions, `SafeHandle` for handles, check every return value.
 - **Colours:** Red only for strong HVNC signs; Orange for "unusual, check it"; Green / Gray for explanations.
   Every reason is a plain-words sentence the user can understand.
