@@ -17,8 +17,12 @@ namespace AntiHvnc
     /// HVNC must send the hidden desktop's picture to the attacker all the time.
     ///
     /// Uses Windows' per-connection byte counters (TCP extended statistics). Turning them on needs Administrator, so
-    /// without it this monitor stays inactive (<see cref="Available"/> = false). IPv4 connections only.
-    /// Read-only: enabling the counters does not change any connection.
+    /// without it this monitor stays inactive (<see cref="Available"/> = false). IPv4 connections only; loopback
+    /// (127.x) is ignored because an attacker is never on this PC itself.
+    ///
+    /// Turning the counters on is a small change to system state: they live in memory only and disappear when the
+    /// connection closes. The connection itself is not altered. On <see cref="Dispose"/> the monitor turns off again
+    /// the counters it turned on (never ones another tool, such as Resource Monitor, had already turned on).
     /// </summary>
     public sealed class UploadMonitor : IDisposable
     {
@@ -27,6 +31,7 @@ namespace AntiHvnc
         /// <summary>How long it must last, without a pause, before it is reported.</summary>
         public static readonly TimeSpan SustainFor = TimeSpan.FromSeconds(20);
         private const int SampleMs = 2000;
+        private const int RetryFailedAfterRounds = 15;   // ~30 s
         private static readonly TimeSpan Keep = TimeSpan.FromMinutes(2);
 
         private sealed class Conn
@@ -35,17 +40,24 @@ namespace AntiHvnc
             public int Pid;
             public ulong LastOut;
             public bool HasBaseline;
+            public bool WeTurnedItOn;
         }
 
         private readonly object _lock = new object();
         private readonly Dictionary<string, Conn> _conns = new Dictionary<string, Conn>();
+        private readonly Dictionary<string, int> _failed = new Dictionary<string, int>();   // key -> rounds left before retrying
         private readonly Dictionary<int, List<Tuple<DateTime, double>>> _samples = new Dictionary<int, List<Tuple<DateTime, double>>>();
+        private readonly bool _countLoopback;
         private Thread _thread;
         private volatile bool _stop;
+        private volatile bool _available;
         private DateTime _last = DateTime.MinValue;
 
+        /// <param name="countLoopback">Testing only (the simulator streams over loopback): also measure 127.x connections.</param>
+        public UploadMonitor(bool countLoopback = false) { _countLoopback = countLoopback; }
+
         /// <summary>True once Windows accepted turning the byte counters on (i.e. running as Administrator).</summary>
-        public bool Available { get; private set; }
+        public bool Available => _available;
 
         public void Start()
         {
@@ -54,11 +66,14 @@ namespace AntiHvnc
                 while (!_stop)
                 {
                     try { Sample(); } catch (Exception) { }
-                    Thread.Sleep(SampleMs);
+                    for (int i = 0; i < SampleMs / 100 && !_stop; i++) Thread.Sleep(100);
                 }
             }) { IsBackground = true, Name = "HVNC upload monitor", Priority = ThreadPriority.BelowNormal };
             _thread.Start();
         }
+
+        internal static bool IsLoopback(string address) =>
+            address != null && (address.StartsWith("127.") || address == "0.0.0.0");
 
         private void Sample()
         {
@@ -71,14 +86,23 @@ namespace AntiHvnc
             foreach (var row in Native.GetTcpConnections())
             {
                 if (row.State != "Established" || row.Raw4 == null || row.Pid <= 4) continue;
+                if (!_countLoopback && IsLoopback(row.RemoteAddress)) continue;
                 string key = row.Pid + "|" + row.LocalAddress + ":" + row.LocalPort + ">" + row.RemoteAddress + ":" + row.RemotePort;
                 present.Add(key);
                 if (!_conns.TryGetValue(key, out var c))
                 {
+                    if (_failed.TryGetValue(key, out int wait) && wait > 0) { _failed[key] = wait - 1; continue; }
                     c = new Conn { Row = row.Raw4.Value, Pid = row.Pid };
-                    if (!Native.EnableByteCounting(c.Row)) continue;   // not Administrator, or the connection just closed
-                    Available = true;
+                    bool already = Native.IsByteCountingOn(c.Row) == true;
+                    if (!already && !Native.SetByteCounting(c.Row, true))
+                    {
+                        _failed[key] = RetryFailedAfterRounds;   // not Administrator, or it just closed: don't retry every round
+                        continue;
+                    }
+                    c.WeTurnedItOn = !already;
+                    _available = true;
                     _conns[key] = c;
+                    _failed.Remove(key);
                 }
                 var counts = Native.ReadByteCounts(c.Row);
                 if (counts == null) continue;
@@ -91,6 +115,7 @@ namespace AntiHvnc
                 c.HasBaseline = true;
             }
             foreach (var gone in _conns.Keys.Where(k => !present.Contains(k)).ToList()) _conns.Remove(gone);
+            foreach (var gone in _failed.Keys.Where(k => !present.Contains(k)).ToList()) _failed.Remove(gone);
             if (dt <= 0) return;
 
             lock (_lock)
@@ -135,7 +160,13 @@ namespace AntiHvnc
         public void Dispose()
         {
             _stop = true;
-            try { _thread?.Join(3000); } catch (Exception) { }
+            try { _thread?.Join(5000); } catch (Exception) { }
+            // undo what we did: turn off the counters this monitor turned on (connections that still exist)
+            foreach (var c in _conns.Values.Where(c => c.WeTurnedItOn))
+            {
+                try { Native.SetByteCounting(c.Row, false); } catch (Exception) { }
+            }
+            _conns.Clear();
         }
     }
 }

@@ -52,6 +52,7 @@ namespace AntiHvnc.Tests
             var orange = Engine.SteadyUploadReason(up, otherRedFinding: false);
             Assert.Equal("Orange", orange.Item1);
             Assert.Contains("about 320 KB/s for 22 s", orange.Item2);
+            Assert.Contains("not validly signed", orange.Item2);
             Assert.Equal("Red", Engine.SteadyUploadReason(up, otherRedFinding: true).Item1);
             Assert.Null(Engine.SteadyUploadReason(null, true));
         }
@@ -73,6 +74,14 @@ namespace AntiHvnc.Tests
             Assert.All(rows.Where(r => !r.LocalAddress.Contains(":")), r => Assert.NotNull(r.Raw4));
             Assert.All(rows.Where(r => r.LocalAddress.Contains(":") && !r.LocalAddress.StartsWith("::ffff:")), r => Assert.Null(r.Raw4));
         }
+
+        [Theory]
+        [InlineData("127.0.0.1", true)]
+        [InlineData("127.12.0.5", true)]
+        [InlineData("0.0.0.0", true)]
+        [InlineData("10.0.0.5", false)]        // LAN still counts (an attacker can be on the network)
+        [InlineData("203.0.113.10", false)]
+        public void LoopbackIsIgnored(string remote, bool loopback) => Assert.Equal(loopback, UploadMonitor.IsLoopback(remote));
 
         [Fact]
         public void WithoutAdministratorTheMonitorStaysInactive()

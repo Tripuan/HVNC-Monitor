@@ -549,7 +549,7 @@ namespace AntiHvnc
             // upload rates per program (screen streaming); Windows only allows the byte counters as Administrator
             if (IsAdmin && _upload == null)
             {
-                var u = new UploadMonitor();
+                var u = new UploadMonitor(CountLoopbackUploads);
                 try { u.Start(); _upload = u; }
                 catch (Exception) { u.Dispose(); }
             }
@@ -567,6 +567,9 @@ namespace AntiHvnc
 
         private volatile UploadMonitor _upload;
 
+        /// <summary>Testing only (--count-loopback-uploads): the simulator streams over loopback, which is normally ignored.</summary>
+        public bool CountLoopbackUploads { get; set; }
+
         /// <summary>True when upload rates are being measured (Administrator, window or --watch-seconds mode).</summary>
         public bool MeasuringUploads => _upload?.Available == true;
 
@@ -576,7 +579,7 @@ namespace AntiHvnc
         {
             if (up == null) return null;
             string text = "Steady upload of about " + Math.Round(up.AverageBytesPerSecond / 1024) + " KB/s for " + (int)up.Seconds +
-                          " s from this unsigned program - like a screen being streamed (HVNC sends the hidden desktop's picture this way)";
+                          " s from this program that is not validly signed - like a screen being streamed (HVNC sends the hidden desktop's picture this way)";
             return Tuple.Create(otherRedFinding ? "Red" : "Orange", text);
         }
 

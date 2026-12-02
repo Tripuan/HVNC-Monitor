@@ -389,14 +389,29 @@ namespace AntiHvnc
             IntPtr rw, uint rwVersion, uint rwSize, IntPtr ros, uint rosVersion, uint rosSize,
             out TCP_ESTATS_DATA_ROD_v0 rod, uint rodVersion, uint rodSize);
 
+        // GetPerTcpConnectionEStats overload that reads the Rw part (is collection on?)
+        [DllImport("iphlpapi.dll", EntryPoint = "GetPerTcpConnectionEStats")]
+        private static extern uint GetPerTcpConnectionEStatsRw(ref MIB_TCPROW row, int estatsType,
+            out TCP_ESTATS_DATA_RW_v0 rw, uint rwVersion, uint rwSize, IntPtr ros, uint rosVersion, uint rosSize,
+            IntPtr rod, uint rodVersion, uint rodSize);
+
         /// <summary>
-        /// Turns on byte counting for one IPv4 connection. Needs Administrator (returns false otherwise). Counting only
-        /// changes what Windows keeps track of for that connection; nothing about the connection itself is altered.
+        /// Turns Windows' in-memory byte counters on or off for one IPv4 connection. Needs Administrator (returns false
+        /// otherwise). This is a small change to system state: the counters live only in memory and disappear when the
+        /// connection closes; the connection itself is not altered. The upload monitor turns off again what it turned on.
         /// </summary>
-        internal static bool EnableByteCounting(MIB_TCPROW row)
+        internal static bool SetByteCounting(MIB_TCPROW row, bool on)
         {
-            var rw = new TCP_ESTATS_DATA_RW_v0 { EnableCollection = 1 };
+            var rw = new TCP_ESTATS_DATA_RW_v0 { EnableCollection = (byte)(on ? 1 : 0) };
             return SetPerTcpConnectionEStats(ref row, TcpConnectionEstatsData, ref rw, 0, (uint)Marshal.SizeOf<TCP_ESTATS_DATA_RW_v0>(), 0) == 0;
+        }
+
+        /// <summary>Whether byte counting is already on for this connection (e.g. turned on by Resource Monitor); null if unknown.</summary>
+        internal static bool? IsByteCountingOn(MIB_TCPROW row)
+        {
+            uint r = GetPerTcpConnectionEStatsRw(ref row, TcpConnectionEstatsData, out var rw, 0, (uint)Marshal.SizeOf<TCP_ESTATS_DATA_RW_v0>(),
+                IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0);
+            return r == 0 ? rw.EnableCollection != 0 : (bool?)null;
         }
 
         /// <summary>Bytes sent and received on one IPv4 connection since counting was turned on; null if not available.</summary>

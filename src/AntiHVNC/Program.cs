@@ -26,6 +26,8 @@ namespace AntiHvnc
         /// <summary>--report only: record process starts for this many seconds before the scan, so short-lived
         /// launchers are caught (used by the detection test).</summary>
         public int WatchSeconds;
+        /// <summary>Testing only: the upload check also measures loopback connections (the simulator streams over loopback).</summary>
+        public bool CountLoopbackUploads;
         public string ReportFile;
         public bool UpdateIntel;
         /// <summary>Start hidden in the tray (used by the Start with Windows task).</summary>
@@ -55,6 +57,7 @@ namespace AntiHvnc
                     case "--screenshot-settings": o.ScreenshotSettings = true; break;
                     case "--screenshot-guide": o.ScreenshotGuide = true; break;
                     case "--separate-instance": o.SeparateInstance = true; break;
+                    case "--count-loopback-uploads": o.CountLoopbackUploads = true; break;
                     case "--watch-seconds":
                         if (int.TryParse(Next(), out int w)) o.WatchSeconds = Math.Max(0, Math.Min(600, w));
                         break;
@@ -85,7 +88,7 @@ namespace AntiHvnc
         public static int Main(string[] args)
         {
             var opt = Options.Parse(args);
-            var engine = new Engine(BaseDir);
+            var engine = new Engine(BaseDir) { CountLoopbackUploads = opt.CountLoopbackUploads };
 
             // Headless: download the latest threat data (known attacker servers), then exit - or, combined with
             // --report, continue with the scan. Result goes to logs\intel-update.log. Exit code 3 = failed.
