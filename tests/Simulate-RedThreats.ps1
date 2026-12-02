@@ -246,7 +246,7 @@ try {
             Start-Process -FilePath $loader -ArgumentList "--live-ms 600 --launch `"$edge`" --launch-args `"$edgeArgs2`"" | Out-Null
             Write-Host "  started update-helper.exe, which starts Microsoft Edge and exits after 0.6 s (another Edge window opens)"
             [void]$expect.Add('Programs tab: msedge.exe = SUSPICIOUS (started by an unsigned program that already exited) - needs the monitor running (or --watch-seconds)')
-            Add-Expect 'ShortLivedLauncher' 'Process' 'msedge.exe' 0 'started by an UNSIGNED program \(it has already exited\)' 'exe'
+            Add-Expect 'ShortLivedLauncher' 'Process' 'msedge.exe' 0 'started by an UNSIGNED program \(it has already exited\).*like a malware loader' 'exe'
         } else {
             Write-Host '  Microsoft Edge not found - ShortLivedLauncher skipped' -ForegroundColor Yellow
         }

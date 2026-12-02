@@ -105,8 +105,9 @@ namespace AntiHvnc
                     {
                         // record process starts, then scan after N seconds - or earlier, as soon as <report>.scan-now
                         // appears (the detection test creates it once its scenarios are running)
-                        engine.StartProcessWatch();
                         string scanNow = opt.ReportFile + ".scan-now";
+                        try { File.Delete(scanNow); } catch (Exception) { }   // a stale one would end the wait at once
+                        engine.StartProcessWatch();
                         var until = DateTime.UtcNow.AddSeconds(opt.WatchSeconds);
                         while (DateTime.UtcNow < until && !File.Exists(scanNow)) Thread.Sleep(250);
                         try { File.Delete(scanNow); } catch (Exception) { }
@@ -120,6 +121,7 @@ namespace AntiHvnc
                     return snap.Health == "Red" ? 2 : snap.Health == "Orange" ? 1 : 0;
                 }
                 catch (Exception ex) { File.WriteAllText(opt.ReportFile + ".err.txt", ex.ToString()); return 3; }
+                finally { engine.StopProcessWatch(); }
             }
 
             bool selfTest = !string.IsNullOrEmpty(opt.Screenshot);

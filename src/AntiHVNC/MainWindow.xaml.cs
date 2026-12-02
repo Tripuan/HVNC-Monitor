@@ -121,8 +121,7 @@ namespace AntiHvnc
             {
                 CreateTray();
                 StartAutoUpdateChecks();
-                try { _engine.StartProcessWatch(); }   // remembers short-lived processes and exited parents between scans
-                catch (Exception) { }
+                _engine.StartProcessWatch();   // remembers short-lived processes and exited parents between scans
             }
 
             // the scanner runs whether or not the window is shown (Start with Windows starts hidden in the tray)
@@ -133,6 +132,7 @@ namespace AntiHvnc
             Closed += (s, e) =>
             {
                 _tray?.Dispose();
+                _engine.StopProcessWatch();
                 _tray = null;
                 Application.Current.Shutdown();
             };

@@ -18,7 +18,13 @@ namespace AntiHvnc
         public DateTime? GoneUtc;
         /// <summary>True for processes that were already running when watching began.</summary>
         public bool Initial;
+        /// <summary>Signature checked when the watcher first saw it (only for files in user folders, while the
+        /// file still existed): true = validly signed, false = not, null = not checked.</summary>
+        public bool? SignedAtStart;
         internal bool Reported;
+
+        /// <summary>How long it ran, as far as the watcher could tell (null while running).</summary>
+        public TimeSpan? Lifetime => GoneUtc.HasValue ? GoneUtc.Value - SeenUtc : (TimeSpan?)null;
     }
 
     /// <summary>
@@ -32,17 +38,22 @@ namespace AntiHvnc
     public sealed class ProcessStartWatcher : IDisposable
     {
         public static readonly TimeSpan Keep = TimeSpan.FromMinutes(30);
-        private const int MaxRecords = 5000;
+        private const int MaxRecords = 20000;
         private const int PollMs = 250;
 
         private readonly object _lock = new object();
         private readonly List<ProcessStart> _records = new List<ProcessStart>();
         private readonly Dictionary<int, ProcessStart> _alive = new Dictionary<int, ProcessStart>();
+        private readonly Func<string, bool?> _signedCheck;
         private Thread _thread;
         private volatile bool _stop;
         private ManagementEventWatcher _trace;
 
-        /// <summary>True when Windows' process-start events are being received (needs Administrator).</summary>
+        /// <param name="signedCheck">Called once per new process with its path: return true / false for a file
+        /// whose signature should be remembered (it may be deleted later), or null to skip it.</param>
+        public ProcessStartWatcher(Func<string, bool?> signedCheck = null) { _signedCheck = signedCheck; }
+
+        /// <summary>True while Windows' process-start events are being received (needs Administrator).</summary>
         public bool UsingStartEvents { get; private set; }
 
         public void Start(bool tryStartEvents)
@@ -78,6 +89,7 @@ namespace AntiHvnc
                     }
                     catch (Exception) { }
                 };
+                _trace.Stopped += (s, e) => UsingStartEvents = false;   // e.g. WMI restarted: the poll carries on
                 _trace.Start();
                 UsingStartEvents = true;
             }
@@ -117,11 +129,17 @@ namespace AntiHvnc
 
         private void Add(Native.RawProcess p, bool initial)
         {
+            var seen = DateTime.UtcNow;
             Native.FillDetails(p);   // outside the lock: it opens the process
+            bool? signed = null;
+            if (!initial && !string.IsNullOrEmpty(p.Path) && _signedCheck != null)
+            {
+                try { signed = _signedCheck(p.Path); } catch (Exception) { }
+            }
             var rec = new ProcessStart
             {
                 Pid = p.Pid, ParentPid = p.ParentPid, Name = p.Name, Path = p.Path, CommandLine = p.CommandLine,
-                Created = p.Created, SeenUtc = DateTime.UtcNow, Initial = initial
+                Created = p.Created, SeenUtc = seen, Initial = initial, SignedAtStart = signed
             };
             lock (_lock)
             {
@@ -142,7 +160,11 @@ namespace AntiHvnc
             lock (_lock)
             {
                 _records.RemoveAll(r => r.GoneUtc.HasValue && r.GoneUtc.Value < cutoff);
-                if (_records.Count > MaxRecords) _records.RemoveRange(0, _records.Count - MaxRecords);
+                if (_records.Count <= MaxRecords) return;
+                // too many: drop the oldest EXITED records first; processes that still run stay known
+                int excess = _records.Count - MaxRecords;
+                var drop = new HashSet<ProcessStart>(_records.Where(r => r.GoneUtc.HasValue).OrderBy(r => r.GoneUtc.Value).Take(excess));
+                _records.RemoveAll(drop.Contains);
             }
         }
 
@@ -157,11 +179,21 @@ namespace AntiHvnc
 
         internal static ProcessStart FindParent(IEnumerable<ProcessStart> records, int ppid, long childCreated)
         {
+            DateTime? childUtc = null;
+            if (childCreated > 0) { try { childUtc = DateTime.FromFileTimeUtc(childCreated); } catch (ArgumentException) { } }
             ProcessStart best = null;
             foreach (var r in records)
             {
                 if (r.Pid != ppid) continue;
                 if (childCreated > 0 && r.Created > 0 && r.Created > childCreated) continue;   // started after the child: not its parent
+                if (r.Created == 0 && childUtc.HasValue)
+                {
+                    // start time unknown: only count it if it was around when the child started, so an old process
+                    // that once had the same PID is not mistaken for the parent
+                    var slack = TimeSpan.FromSeconds(2);
+                    if (r.SeenUtc > childUtc.Value + slack) continue;
+                    if (r.GoneUtc.HasValue && r.GoneUtc.Value < childUtc.Value - slack) continue;
+                }
                 if (best == null || r.Created > best.Created || (r.Created == best.Created && r.SeenUtc > best.SeenUtc)) best = r;
             }
             return best;
@@ -192,9 +224,12 @@ namespace AntiHvnc
         public void Dispose()
         {
             _stop = true;
-            try { _trace?.Stop(); } catch (Exception) { }
-            try { _trace?.Dispose(); } catch (Exception) { }
+            var trace = _trace;
             _trace = null;
+            try { trace?.Stop(); } catch (Exception) { }
+            try { trace?.Dispose(); } catch (Exception) { }
+            UsingStartEvents = false;
+            try { _thread?.Join(2000); } catch (Exception) { }
         }
     }
 }
