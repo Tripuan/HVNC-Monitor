@@ -100,8 +100,26 @@ namespace AntiHvnc.Tests
         public void OffByDefault() => Assert.False(new AppSettings().WriteEventLog);
 
         [Fact]
-        public void WritingWithoutTheSourceNeverThrows() =>
+        public void WritingNeverRegistersTheSourceByItself()
+        {
+            if (EventLogOutput.SourceExists()) return;   // a real setup on this PC: write nothing into it
             EventLogOutput.Write(new EventItem { Time = DateTime.Now, Level = "Red", Message = "test" });
+            Assert.False(EventLogOutput.SourceExists());   // WriteEntry would have created it as Administrator
+        }
+
+        [Fact]
+        public void OnlyTheEndOfABigFileIsRead()
+        {
+            var dir = TestDirs.New();
+            try
+            {
+                string f = Path.Combine(dir, "big.jsonl");
+                File.WriteAllText(f, new string('x', 5000) + "\nline A\nline B\n");
+                var lines = AlertHistory.TailLines(f, 20);
+                Assert.Equal(new[] { "line A", "line B", "" }, lines);   // the cut "xxx" line is dropped
+            }
+            finally { TestDirs.Delete(dir); }
+        }
 
         [Fact]
         public void SourceIsRegisteredAndRemovedAsAdministrator()

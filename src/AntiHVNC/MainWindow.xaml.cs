@@ -255,7 +255,7 @@ namespace AntiHvnc
             bool saved = dlg.ShowDialog() == true;
             if (!_opt.IntervalSet) _intervalSeconds = _settings.IntervalClamped;
             if (saved) StatusText.Text = "Settings saved.";
-            _engine.WriteEventLog = _settings.WriteEventLog;
+            if (saved) _engine.WriteEventLog = _settings.WriteEventLog;
             if (dlg.BlocksChanged) RefreshBlocked();
             if (saved && _engine.WatchingStarts) _engine.SetUploadWatch(_settings.WatchUploads);   // on/off right away
             if (saved || dlg.TrustChanged) RequestScan();   // new interval / trust list take effect now

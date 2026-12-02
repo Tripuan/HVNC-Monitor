@@ -11,11 +11,12 @@ Contributor rules: `CONTRIBUTING.md`.
   fingerprints and LOLDrivers driver fingerprints), `ProcessStartWatcher.cs` = 30-minute history of process starts
   (short-lived loaders, parents that already exited), `UploadMonitor.cs` = per-program upload rates from TCP byte
   counters (screen streaming; opt-in in Settings, Administrator only), `Startup.cs` = startup entries (Run keys, Startup
-  folders, scheduled tasks, services; read-only), `History.cs` = alert history (`logslerts.jsonl`) and the optional
+  folders, scheduled tasks, services; read-only), `History.cs` = alert history (`logs/alerts.jsonl`) and the optional
   Windows Event Log output, `MainWindow.xaml(.cs)` = UI, `Program.cs` = CLI options.
 - `HvncEngine.ps1` / `HvncMonitorUI.ps1` / `HvncMonitor.ps1`: the original PowerShell version of the same checks
   (fallback and console mode). The threat-data checks (C2 servers, malware files, drivers), the process-start history,
-  the memory scan and the screen-streaming check exist only in the exe.
+  the memory scan, the screen-streaming check, Block network and the alert history / Event Log output exist only in
+  the exe.
 - `tests/AntiHVNC.Tests/`: xUnit tests. `tests/Simulate-RedThreats.ps1`: safe imitation of HVNC signs.
 - `tools/Build-ThreatIntel.ps1`: builds `intel.json` for the daily `threat-intel.yml` workflow (ThreatFox, Feodo
   Tracker, MalwareBazaar, LOLDrivers). Runs under Windows PowerShell 5.1. Test it on a branch with the workflow's

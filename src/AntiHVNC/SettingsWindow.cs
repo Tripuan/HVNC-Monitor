@@ -104,7 +104,8 @@ namespace AntiHvnc
             panel.Children.Add(_eventLog);
             panel.Children.Add(Note("For companies that collect alerts in their monitoring: Application log, source \"" + EventLogOutput.Source +
                                     "\" (event 1001 = suspicious, 1002 = unknown, 1003 = information). Turning it on registers that source " +
-                                    "with Windows; turning it off removes it again. The Alerts timeline itself is always kept in logs\\alerts.jsonl."));
+                                    "with Windows; turning it off removes it again. Everyone who uses this PC can read the Event Log, and alerts " +
+                                    "name programs and their folders. The Alerts timeline itself is always kept in logs\\alerts.jsonl."));
             if (!isAdmin)
             {
                 _eventLog.IsEnabled = false;

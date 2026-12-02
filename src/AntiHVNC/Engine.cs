@@ -1164,7 +1164,8 @@ namespace AntiHvnc
         }
 
         /// <summary>Also copy each alert to the Windows Event Log (Settings; off by default).</summary>
-        public bool WriteEventLog { get; set; }
+        public bool WriteEventLog { get => _writeEventLog; set => _writeEventLog = value; }
+        private volatile bool _writeEventLog;
 
         public Snapshot Scan()
         {

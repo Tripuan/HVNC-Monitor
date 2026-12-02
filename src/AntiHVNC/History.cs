@@ -86,22 +86,41 @@ namespace AntiHvnc
             var list = new List<EventItem>();
             lock (Lock)
             {
-                foreach (var name in new[] { "alerts.1.jsonl", FileName })
+                // newest file first, read from its end: the window opens fast even with a full 5 MB file
+                foreach (var name in new[] { FileName, "alerts.1.jsonl" })
                 {
+                    if (list.Count >= max) break;
                     string f = Path.Combine(logDir, name);
                     try
                     {
                         if (!File.Exists(f)) continue;
-                        foreach (var line in File.ReadLines(f, Encoding.UTF8))
-                        {
-                            var e = Parse(line);
-                            if (e != null) list.Add(e);
-                        }
+                        var lines = TailLines(f, TailBytes);
+                        var events = lines.Select(Parse).Where(e => e != null).ToList();
+                        list.InsertRange(0, events);
                     }
                     catch (Exception) { }
                 }
             }
             return list.Count > max ? list.Skip(list.Count - max).ToList() : list;
+        }
+
+        /// <summary>How much of the end of each history file is read when the window opens.</summary>
+        internal const int TailBytes = 1024 * 1024;
+
+        /// <summary>The complete lines in the last <paramref name="bytes"/> of a file (a cut first line is dropped).</summary>
+        internal static List<string> TailLines(string file, int bytes)
+        {
+            using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                long start = Math.Max(0, fs.Length - bytes);
+                fs.Seek(start, SeekOrigin.Begin);
+                var buf = new byte[fs.Length - start];
+                int read = 0;
+                while (read < buf.Length) { int n = fs.Read(buf, read, buf.Length - read); if (n <= 0) break; read += n; }
+                var lines = Encoding.UTF8.GetString(buf, 0, read).Split('\n').ToList();
+                if (start > 0 && lines.Count > 0) lines.RemoveAt(0);
+                return lines;
+            }
         }
     }
 
@@ -150,11 +169,16 @@ namespace AntiHvnc
         public static EventLogEntryType EntryType(string level) =>
             level == "Red" ? EventLogEntryType.Error : level == "Orange" ? EventLogEntryType.Warning : EventLogEntryType.Information;
 
-        /// <summary>Writes one alert; does nothing (and never throws) if the source is missing.</summary>
+        /// <summary>
+        /// Writes one alert; does nothing (and never throws) if the source is missing. The check matters: Windows'
+        /// WriteEntry would silently register a missing source when the monitor runs as Administrator, and the source
+        /// may only be registered from Settings.
+        /// </summary>
         public static void Write(EventItem e)
         {
             try
             {
+                if (!SourceExists()) return;
                 string msg = e.LevelText + ": " + e.Message;
                 if (msg.Length > 31000) msg = msg.Substring(0, 31000);   // Event Log message limit is about 31,839 characters
                 EventLog.WriteEntry(Source, msg, EntryType(e.Level), EventId(e.Level));
