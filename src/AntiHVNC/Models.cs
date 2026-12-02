@@ -26,6 +26,8 @@ namespace AntiHvnc
         public string Kind { get; set; }
         public string State { get; set; }
         public string Desktop { get; set; }
+        /// <summary>Startup entries: where Windows starts it from (Run key, Startup folder, scheduled task, service).</summary>
+        public string Location { get; set; }
         public string Summary { get; set; }
         public string Reasons { get; set; }
         public int Count { get; set; }
@@ -57,7 +59,8 @@ namespace AntiHvnc
                 var sb = new StringBuilder();
                 Add(sb, "Status", LevelText);
                 Add(sb, "Type", Category);
-                Add(sb, "Process", Process);
+                Add(sb, Category == "Startup" ? "Entry" : "Process", Process);
+                Add(sb, "Starts from", Location);
                 if (Pid > 0) Add(sb, "PID", Pid.ToString());
                 Add(sb, "Path", Path);
                 Add(sb, "Signed by", Signer);
@@ -118,8 +121,11 @@ namespace AntiHvnc
         public List<Item> Connections = new List<Item>();
         public List<Item> Processes = new List<Item>();
         public List<Item> Desktops = new List<Item>();
+        /// <summary>Programs that start automatically (Run keys, Startup folders, scheduled tasks, services).</summary>
+        public List<Item> Startup = new List<Item>();
         public List<EventItem> Events = new List<EventItem>();
         public int ProcRed, ProcOrange, ProcGreen, ProcGray;
+        public int StartupRed, StartupOrange;
         public int ConnRed, ConnOrange, ConnGreen, ConnGray;
         public int HiddenDesktops, RemoteAccess, RemoteRed, Web443, Web443Trusted, Web443Red, Web443Orange;
         /// <summary>Connections whose remote end is a known attacker server (threat data).</summary>

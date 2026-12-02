@@ -10,7 +10,8 @@ Contributor rules: `CONTRIBUTING.md`.
   `ThreatIntel.cs` = threat data (download + matching of known C2 servers/domains, MalwareBazaar file
   fingerprints and LOLDrivers driver fingerprints), `ProcessStartWatcher.cs` = 30-minute history of process starts
   (short-lived loaders, parents that already exited), `UploadMonitor.cs` = per-program upload rates from TCP byte
-  counters (screen streaming; opt-in in Settings, Administrator only), `MainWindow.xaml(.cs)` = UI, `Program.cs` = CLI options.
+  counters (screen streaming; opt-in in Settings, Administrator only), `Startup.cs` = startup entries (Run keys, Startup
+  folders, scheduled tasks, services; read-only), `MainWindow.xaml(.cs)` = UI, `Program.cs` = CLI options.
 - `HvncEngine.ps1` / `HvncMonitorUI.ps1` / `HvncMonitor.ps1`: the original PowerShell version of the same checks
   (fallback and console mode). The threat-data checks (C2 servers, malware files, drivers), the process-start history,
   the memory scan and the screen-streaming check exist only in the exe.

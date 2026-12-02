@@ -71,7 +71,7 @@ function Invoke-PowerShellEngine([string]$outJson) {
 . '$((Join-Path $repo 'HvncEngine.ps1').Replace("'", "''"))'
 `$null = Invoke-HvncScan
 `$s = Invoke-HvncScan
-`$rows = foreach (`$i in @(@(`$s.Desktops) + @(`$s.Processes) + @(`$s.Connections))) {
+`$rows = foreach (`$i in @(@(`$s.Desktops) + @(`$s.Processes) + @(`$s.Connections) + @(`$s.Startup))) {
     [pscustomobject]@{ Category = `$i.Category; Level = `$i.Level; Program = `$i.Process; Port = [int]`$i.Port; Reasons = [string]`$i.Reasons }
 }
 [IO.File]::WriteAllText('$($outJson.Replace("'", "''"))', (ConvertTo-Json -InputObject @(`$rows) -Depth 3), (New-Object Text.UTF8Encoding(`$false)))

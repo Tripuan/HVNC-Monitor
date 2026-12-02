@@ -15,6 +15,9 @@
                      4782 (Quasar RAT). Loopback only: nothing is reachable from the network.
       BrowserDebug   Microsoft Edge is started by PowerShell with a separate, empty profile in %TEMP% and
                      remote debugging on 127.0.0.1:9229. An Edge window opens; it is closed at the end.
+      StartupEntry   A temporary value "HvncSimStartup" in your Run key (HKCU, this user only) points to the
+                     test program. It is removed at the end; if the PC restarts first, the test program would
+                     only start and exit after one second.
 
     The test program is compiled on the spot (not signed) into %TEMP%\HvncSim. Everything is stopped and
     deleted when the time is up or when you press Ctrl+C.
@@ -36,13 +39,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$valid = 'All', 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher', 'InjectedCode'
+$valid = 'All', 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher', 'InjectedCode', 'StartupEntry'
 # accept "-Scenario A,B" both from PowerShell (array) and from cmd / -File (one comma-separated string)
 $Scenario = @($Scenario | ForEach-Object { $_ -split '[,; ]+' } | Where-Object { $_ })
 foreach ($s in $Scenario) {
     if ($valid -notcontains $s) { throw "Unknown scenario '$s'. Use: $($valid -join ', ')" }
 }
-if ($Scenario -contains 'All') { $Scenario = 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher', 'InjectedCode' }
+if ($Scenario -contains 'All') { $Scenario = 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher', 'InjectedCode', 'StartupEntry' }
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$runValue = 'HvncSimStartup'
 
 $root = Join-Path $env:TEMP 'HvncSim'
 New-Item -ItemType Directory -Force -Path $root | Out-Null
@@ -319,6 +324,16 @@ try {
         }
     }
 
+    if ($Scenario -contains 'StartupEntry') {
+        # this user's Run key only (no Administrator needed); the value is removed in the clean-up below
+        # (a fresh profile, e.g. a CI runner, may not have the key yet - create it, never overwrite it)
+        if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey | Out-Null }
+        New-ItemProperty -Path $runKey -Name $runValue -Value "`"$simExe`" --seconds 1" -PropertyType String -Force | Out-Null
+        Write-Host "  added Run value '$runValue' (this user) pointing to the test program"
+        [void]$expect.Add("Startup tab: $runValue = SUSPICIOUS (unsigned program that starts automatically and can create hidden desktops)")
+        Add-Expect 'StartupEntry' 'Startup' $runValue 0 'starts automatically and can create hidden desktops'
+    }
+
     Write-Host ''
     Write-Host 'What the monitor should show within a few seconds:' -ForegroundColor Cyan
     foreach ($e in $expect) { Write-Host "  - $e" }
@@ -340,6 +355,7 @@ try {
 }
 finally {
     Write-Host 'Cleaning up...' -ForegroundColor Cyan
+    Remove-ItemProperty -Path $runKey -Name $runValue -ErrorAction SilentlyContinue
     foreach ($p in $started) { try { if (-not $p.HasExited) { $p.Kill() } } catch {} }
     # Edge processes that use the test profile (never touches your normal Edge windows)
     $marker = [regex]::Escape($root)   # both test profiles live under it
