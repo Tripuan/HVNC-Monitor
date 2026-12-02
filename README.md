@@ -244,12 +244,14 @@ Dependabot proposes updates for GitHub Actions and NuGet packages every month.
 
 There is no installer: the monitor is one file plus the files it keeps next to it. To remove it completely:
 
-1. Open **Settings** (as Administrator, so every option can be changed) and untick **Start with Windows** and
-   **Also write alerts to the Windows Event Log**. This removes the scheduled task and the Event Log source.
+1. Start the monitor as Administrator (**Restart as Administrator**), open **Settings**, untick **Start with Windows**
+   and **Also write alerts to the Windows Event Log**, and click **Save**. This removes the scheduled task and the
+   Event Log source.
 2. In **Settings > Blocked programs**, remove every block you no longer want (Windows Firewall rules named
-   "HVNC Monitor - block ...").
-3. Exit the monitor (tray icon > Exit) and delete its folder: `AntiHVNC.exe`, `trusted.json`, `settings.json`,
-   `intel.json` and `logs\`.
+   "HVNC Monitor - block ..."; this also needs Administrator).
+3. Exit the monitor with the tray icon > **Exit** (closing the window only hides it in the tray), then delete its
+   folder. That removes `AntiHVNC.exe` and everything it keeps next to it: `trusted.json`, `settings.json`,
+   `intel.json` (and `intel.local.json` if you made one) and `logs\`.
 
 Every system change the monitor can make is listed in the [code signing policy](CODE_SIGNING.md#changes-to-your-system).
 

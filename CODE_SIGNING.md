@@ -38,8 +38,8 @@ or the person installing or operating it.
 In detail, the monitor goes online only for these actions, each started by you:
 
 - **Update threat data** (a button), or the daily automatic update once you turn it on in Settings (off by default):
-  downloads one public file (`intel.json` and its SHA-256) from this project's GitHub releases. Nothing about your PC is
-  sent; GitHub sees the request like any download
+  downloads one public file (`intel.json` and its SHA-256) from this project's GitHub releases, or from the https address
+  you give with the command-line option `--intel-url`. Nothing about your PC is sent; GitHub sees the request like any download
   ([GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)).
 - **Check on VirusTotal** (a button): opens virustotal.com in your browser with the file's SHA-256. Only the hash is
   sent, never the file; VirusTotal's own privacy policy applies to that page.
@@ -54,9 +54,11 @@ The monitor only reads by default. These changes happen only when you choose the
 |---|---|---|
 | End a process | **End process** button, after a confirmation | Start the program again |
 | Scheduled task "HVNC Monitor" (starts the monitor when you sign in) | **Start with Windows** in Settings (Administrator) | Untick it in Settings |
-| Windows Firewall rule "HVNC Monitor - block ..." (one program's outgoing connections) | **Block network** button, after a confirmation (Administrator) | **Unblock network**, or Settings > Blocked programs > Remove block |
+| Windows Firewall rule "HVNC Monitor - block ..." (one program's outgoing connections) | **Block network** button, after a confirmation (Administrator) | **Unblock network**, or Settings > Blocked programs > Remove block (Administrator) |
 | Event Log source "HVNC Monitor" (Application log) | **Also write alerts to the Windows Event Log** in Settings (Administrator) | Untick it in Settings |
 | Windows' per-connection TCP byte counters (in memory only) | **Watch for screen streaming** in Settings (Administrator) | Untick it, or exit the monitor: it turns off what it turned on |
-| `trusted.json`, `settings.json`, `logs\` next to `AntiHVNC.exe` | Trust this program, Settings, every alert | Delete them (see [Uninstall](README.md#uninstall)) |
+| `trusted.json`, `settings.json`, `intel.json`, `logs\` (text log, `alerts.jsonl`, `intel-update.log`) next to `AntiHVNC.exe` | Trust this program, Settings, Update threat data, every alert | Delete them (see [Uninstall](README.md#uninstall)) |
+
+Reports and screenshots you export go only where you choose to save them.
 
 There is no installer. To remove the monitor, follow [Uninstall](README.md#uninstall) in the README.
