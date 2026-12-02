@@ -411,12 +411,16 @@ namespace AntiHvnc
         /// <summary>Reads this monitor's firewall rules off the UI thread (a PC can have many rules), then updates the button.</summary>
         private void RefreshBlocked()
         {
+            // back to the UI thread through the Dispatcher: this also runs from the constructor, before the app's message
+            // loop starts, when there is no synchronization context yet (TaskScheduler.FromCurrentSynchronizationContext
+            // would throw there and crash the monitor on start)
             System.Threading.Tasks.Task.Run(() => BlockedPaths()).ContinueWith(t =>
             {
                 if (t.Status != System.Threading.Tasks.TaskStatus.RanToCompletion) return;
-                _blocked = t.Result;
-                SetSelected(_selected);
-            }, System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
+                var paths = t.Result;
+                try { Dispatcher.BeginInvoke(new Action(() => { _blocked = paths; SetSelected(_selected); })); }
+                catch (Exception) { }   // window already closed
+            });
         }
 
         private static HashSet<string> BlockedPaths() =>
