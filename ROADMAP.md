@@ -31,7 +31,7 @@ flowchart LR
 | [1.3](https://github.com/Tripuan/HVNC-Monitor/issues/15) | **Settings page** | Scan interval, start with Windows, notifications on/off, automatic threat-data update on/off, trusted programs list (view / remove). Stored in `settings.json` next to the exe. | M |
 | [1.4](https://github.com/Tripuan/HVNC-Monitor/issues/16) | **Automatic threat-data update (opt-in)** | Off by default. When on: once a day in the background, using the existing download and SHA256 check; the status bar and tray show the age; failures are quiet and retried next day. | S |
 | [1.5](https://github.com/Tripuan/HVNC-Monitor/issues/17) | **"I have a red alert" guide** | A button on red rows that opens plain steps: disconnect from the internet, end the process, change passwords and call the bank from *another* device, keep the log, export the report. | S |
-| [1.6](https://github.com/Tripuan/HVNC-Monitor/issues/18) | **Code-sign the release** | A certificate in the `SIGNING_CERT_PFX` / `SIGNING_CERT_PASSWORD` secrets; `release.yml` already signs when they are set. Needs a certificate purchase, so it is the only item that depends on the owner. | S (+ cost) |
+| [1.6](https://github.com/Tripuan/HVNC-Monitor/issues/18) | **Code-sign the release** | Moved to phase 3 as item 3.6: free signing through SignPath Foundation instead of a bought certificate. | - |
 
 **Order:** 1.1 first (it guards everything after it), then 1.2 → 1.3 → 1.4, with 1.5 and 1.6 at any point.
 **Release:** v1.3.0 when 1.1–1.5 are merged.
@@ -58,7 +58,7 @@ Progress: [Phase 1 milestone](https://github.com/Tripuan/HVNC-Monitor/milestone/
 
 ## Phase 3: wider coverage, easier upkeep (v1.6.0)
 
-Phases 1 and 2 are done (released up to v1.5.2); only code signing (1.6) is still open and waits on a certificate.
+Phases 1 and 2 are done (released up to v1.5.2). Code signing (1.6) moved here as 3.6, using SignPath Foundation's free signing for open-source projects.
 
 | # | Item | What "done" means | Size |
 |---|---|---|---|
@@ -67,9 +67,10 @@ Phases 1 and 2 are done (released up to v1.5.2); only code signing (1.6) is stil
 | [3.3](https://github.com/Tripuan/HVNC-Monitor/issues/43) | **Known HVNC code patterns** | A small, safe byte-pattern format shipped in the daily threat data, checked in **unsigned** programs only (never signed ones). Red on a match, with family and source. No native library, so the exe stays one file; bad or slow patterns are rejected on load. Exe only. | M |
 | [3.4](https://github.com/Tripuan/HVNC-Monitor/issues/44) | **Update check** | A **Check for updates** button and an optional daily check (off by default), compared with the latest GitHub release; download with SHA-256 check, replaced only after a confirmation. Trust list and settings kept. | S |
 | [3.5](https://github.com/Tripuan/HVNC-Monitor/issues/45) | **Russian user interface** | All texts in one place; English by default, Russian selectable in Settings. Reports and logs stay in English. | M |
+| [3.6](https://github.com/Tripuan/HVNC-Monitor/issues/18) | **Code signing through SignPath Foundation** | Free signing for OSI-licensed projects; the certificate is issued to "SignPath Foundation". Repo: a `CODE_SIGNING.md` "Code signing policy" (required SignPath wording, team roles, privacy statement, system changes), an uninstall section in the README and one product name ("HVNC Monitor"). Owner: two-factor authentication, apply at signpath.org, set up the SignPath project. Then `release.yml` submits the exe through SignPath's GitHub action and waits for manual approval. | M |
 
-**Order:** 3.1 → 3.3 → 3.2 (strongest new signals first), then 3.4 and 3.5.
-**Release:** v1.6.0 when 3.1–3.3 are merged; 3.4 and 3.5 may follow in v1.6.x.
+**Order:** 3.1 → 3.3 → 3.2 (strongest new signals first), then 3.4 and 3.5. The repo part of 3.6 can go first, because the SignPath application takes time.
+**Release:** v1.6.0 when 3.1–3.3 are merged (signed, if SignPath has accepted the project by then); 3.4 and 3.5 may follow in v1.6.x.
 
 ---
 
