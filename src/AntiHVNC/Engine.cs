@@ -489,7 +489,8 @@ namespace AntiHvnc
                     signedAtStart: parentRecord?.SignedAtStart,
                     fileExists: exists,
                     signedNow: exists && Signature(parentPath).Status == "Valid",
-                    lifetime: parentRecord?.Lifetime,
+                    // a process already running when watching began has no real lifetime: never "loader-like"
+                    lifetime: parentRecord == null || parentRecord.Initial ? null : parentRecord.Lifetime,
                     inUserFolder: Under(parentPath, WritableRoots));
                 if (r != null) reasons.Add(new Reason(r.Item1, r.Item2));
             }
@@ -569,9 +570,9 @@ namespace AntiHvnc
             {
                 string key = r.Pid + "|" + r.Created;
                 if (before.ContainsKey(key) || now.ContainsKey(key) || string.IsNullOrEmpty(r.Path)) continue;
+                if (r.SignedAtStart == true) continue;   // before the dedupe, so a signed copy cannot hide an unsigned one
                 if (!paths.Add(r.Path)) continue;
                 string note;
-                if (r.SignedAtStart == true) continue;
                 if (!File.Exists(r.Path)) note = r.SignedAtStart == false ? "not signed, and its file is already deleted" : "its file is already deleted";
                 else if (Under(r.Path, WindowsAppsRoot) || Signature(r.Path).Status == "Valid" || IsUserTrusted(r.Path)) continue;
                 else note = "not signed";
