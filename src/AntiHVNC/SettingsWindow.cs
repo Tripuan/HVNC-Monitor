@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -118,34 +119,26 @@ namespace AntiHvnc
             panel.Children.Add(Note("Downloads one public file from this project's GitHub page (about 4 MB) when your copy is more than a day old. " +
                                     "Nothing about this PC is sent. Off: the monitor never goes online by itself; use Update threat data instead."));
 
-            panel.Children.Add(Heading("Trusted programs"));
+            _trustedHeading = Heading("Trusted programs");
+            panel.Children.Add(_trustedHeading);
             panel.Children.Add(Note("Unsigned programs you marked as trusted (\"Trust this program\"). They show green only while the file is unchanged. " +
                                     "Removing one makes it show its normal colour again. Red findings are always shown, trusted or not.", null, 0));
-            _trusted = new ListBox
-            {
-                Height = 120, Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1B, 0x22)), Foreground = Fg,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x36, 0x3D)), Margin = new Thickness(0, 4, 0, 6)
-            };
-            ScrollViewer.SetHorizontalScrollBarVisibility(_trusted, ScrollBarVisibility.Disabled);
-            _trusted.SelectionChanged += (s, e) => _remove.IsEnabled = _trusted.SelectedItem != null;
+            _trusted = MakeList();
+            _trusted.SelectionChanged += (s, e) => UpdateListButton(_trusted, _remove, "Remove from trusted", true);
             panel.Children.Add(_trusted);
-            _remove = new Button { Content = "Remove from trusted", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = false };
+            _remove = ListButton();
             _remove.Click += (s, e) => RemoveSelected();
             panel.Children.Add(_remove);
             TrustListReady = LoadTrustedAsync();
 
-            panel.Children.Add(Heading("Blocked programs"));
+            _blockedHeading = Heading("Blocked programs");
+            panel.Children.Add(_blockedHeading);
             panel.Children.Add(Note("Programs whose outgoing connections you blocked with \"Block network\" (Windows Firewall rules in the group \"" +
                                     Firewall.Group + "\"). Removing one lets it connect again.", null, 0));
-            _blockedList = new ListBox
-            {
-                Height = 80, Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1B, 0x22)), Foreground = Fg,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x36, 0x3D)), Margin = new Thickness(0, 4, 0, 6)
-            };
-            ScrollViewer.SetHorizontalScrollBarVisibility(_blockedList, ScrollBarVisibility.Disabled);
-            _blockedList.SelectionChanged += (s, e) => _unblock.IsEnabled = _isAdmin && _blockedList.SelectedItem is ListBoxItem it && it.Tag is string;
+            _blockedList = MakeList();
+            _blockedList.SelectionChanged += (s, e) => UpdateListButton(_blockedList, _unblock, "Remove block", _isAdmin);
             panel.Children.Add(_blockedList);
-            _unblock = new Button { Content = "Remove block", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = false };
+            _unblock = ListButton();
             _unblock.Click += (s, e) => RemoveBlock();
             panel.Children.Add(_unblock);
             if (!isAdmin) panel.Children.Add(Note("Removing a block needs Administrator rights: use \"Restart as Administrator\" first.", Warn));
@@ -161,6 +154,66 @@ namespace AntiHvnc
             // small screens: scroll instead of pushing Save off the screen
             MaxHeight = SystemParameters.WorkArea.Height;
             Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        }
+
+        // ------------------------------------------------------------------ lists (trusted / blocked programs)
+        private TextBlock _trustedHeading, _blockedHeading;
+        private const double ListMaxHeight = 230;   // about four entries; more entries scroll
+
+        /// <summary>A list that grows with its entries up to <see cref="ListMaxHeight"/>, then scrolls smoothly (never shows half an entry stuck).</summary>
+        private static ListBox MakeList()
+        {
+            var lb = new ListBox
+            {
+                MinHeight = 40, MaxHeight = ListMaxHeight,
+                Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1B, 0x22)), Foreground = Fg,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x36, 0x3D)), Margin = new Thickness(0, 6, 0, 6),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+            ScrollViewer.SetHorizontalScrollBarVisibility(lb, ScrollBarVisibility.Disabled);
+            ScrollViewer.SetVerticalScrollBarVisibility(lb, ScrollBarVisibility.Auto);
+            ScrollViewer.SetCanContentScroll(lb, false);   // pixel scrolling instead of whole entries
+            return lb;
+        }
+
+        private static Button ListButton() =>
+            new Button { Content = "Select one above to remove it", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = false };
+
+        private static void UpdateListButton(ListBox list, Button button, string action, bool allowed)
+        {
+            bool selected = list.SelectedItem is ListBoxItem it && it.Tag is string;
+            button.IsEnabled = selected && allowed;
+            button.Content = selected ? action : "Select one above to remove it";
+        }
+
+        /// <summary>One entry: the path, and a smaller second line; full width, with a line between entries.</summary>
+        private static ListBoxItem Row(string main, string sub, Brush subColor, string tag)
+        {
+            var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 5, 4, 5) };
+            text.Inlines.Add(new System.Windows.Documents.Run(main));
+            if (!string.IsNullOrEmpty(sub))
+            {
+                text.Inlines.Add(new System.Windows.Documents.LineBreak());
+                text.Inlines.Add(new System.Windows.Documents.Run(sub) { Foreground = subColor ?? Dim, FontSize = 12 });
+            }
+            return new ListBoxItem
+            {
+                Content = text, Tag = tag, BorderThickness = new Thickness(0, 0, 0, 1),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x26, 0x2C, 0x34))
+            };
+        }
+
+        private static ListBoxItem InfoRow(string text, Brush color) =>
+            new ListBoxItem { Content = new TextBlock { Text = text, Foreground = color, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 5, 4, 5) }, IsEnabled = false };
+
+        /// <summary>"Trusted programs (5) - scroll for more" once the list is longer than it can show.</summary>
+        private static void SetCount(TextBlock heading, string title, ListBox list, int count)
+        {
+            heading.Text = count > 0 ? title + " (" + count + ")" : title;
+            list.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (count > 0 && list.ActualHeight >= ListMaxHeight - 1) heading.Text = title + " (" + count + ") - scroll the list for more";
+            }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         /// <summary>Hashes the trusted files off the UI thread (they may be big or on a slow drive), then shows them.</summary>
@@ -179,8 +232,9 @@ namespace AntiHvnc
         private void ShowPlaceholder(string text)
         {
             _trusted.Items.Clear();
-            _trusted.Items.Add(new ListBoxItem { Content = new TextBlock { Text = text, Foreground = Dim }, IsEnabled = false });
-            _remove.IsEnabled = false;
+            _trusted.Items.Add(InfoRow(text, Dim));
+            UpdateListButton(_trusted, _remove, "Remove from trusted", true);
+            SetCount(_trustedHeading, "Trusted programs", _trusted, 0);
         }
 
         private void FillTrusted(System.Collections.Generic.List<Engine.TrustedProgram> list, string error)
@@ -188,33 +242,22 @@ namespace AntiHvnc
             _trusted.Items.Clear();
             if (error != null)
             {
-                _trusted.Items.Add(new ListBoxItem
-                {
-                    Content = new TextBlock { Text = "trusted.json could not be read (" + error + "). Nothing in it is trusted until it is fixed or deleted.",
-                                              Foreground = Warn, TextWrapping = TextWrapping.Wrap, Width = 520 },
-                    IsEnabled = false
-                });
-                _remove.IsEnabled = false;
+                _trusted.Items.Add(InfoRow("trusted.json could not be read (" + error + "). Nothing in it is trusted until it is fixed or deleted.", Warn));
+                UpdateListButton(_trusted, _remove, "Remove from trusted", true);
                 return;
             }
-            foreach (var t in list)
-            {
-                var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 3, 2, 3), Width = 520 };
-                text.Inlines.Add(new System.Windows.Documents.Run(t.Path));
-                text.Inlines.Add(new System.Windows.Documents.LineBreak());
-                text.Inlines.Add(new System.Windows.Documents.Run(t.Status) { Foreground = t.Matches ? Dim : Warn, FontSize = 12 });
-                _trusted.Items.Add(new ListBoxItem { Content = text, Tag = t.Path });
-            }
-            if (_trusted.Items.Count == 0) ShowPlaceholder("No trusted programs.");
-            _remove.IsEnabled = false;
+            foreach (var t in list) _trusted.Items.Add(Row(t.Path, t.Status, t.Matches ? Dim : Warn, t.Path));
+            if (_trusted.Items.Count == 0) { ShowPlaceholder("No trusted programs."); return; }
+            UpdateListButton(_trusted, _remove, "Remove from trusted", true);
+            SetCount(_trustedHeading, "Trusted programs", _trusted, list.Count);
         }
 
         /// <summary>Reads the firewall off the UI thread (a PC can have many rules), then shows this monitor's rules.</summary>
         private void FillBlocked()
         {
             _blockedList.Items.Clear();
-            _blockedList.Items.Add(new ListBoxItem { Content = new TextBlock { Text = "Reading Windows Firewall...", Foreground = Dim }, IsEnabled = false });
-            _unblock.IsEnabled = false;
+            _blockedList.Items.Add(InfoRow("Reading Windows Firewall...", Dim));
+            UpdateListButton(_blockedList, _unblock, "Remove block", _isAdmin);
             System.Threading.Tasks.Task.Run(() => { var l = Firewall.List(out string e); return Tuple.Create(l, e); })
                 .ContinueWith(t => ShowBlocked(t.Result.Item1, t.Result.Item2), System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -224,20 +267,13 @@ namespace AntiHvnc
             _blockedList.Items.Clear();
             if (error != null)
             {
-                _blockedList.Items.Add(new ListBoxItem { Content = new TextBlock { Text = error, Foreground = Warn, TextWrapping = TextWrapping.Wrap, Width = 520 }, IsEnabled = false });
+                _blockedList.Items.Add(InfoRow(error, Warn));
                 return;
             }
-            foreach (var r in rules)
-            {
-                var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 3, 2, 3), Width = 520 };
-                text.Inlines.Add(new System.Windows.Documents.Run(r.Path ?? "(no program)"));
-                text.Inlines.Add(new System.Windows.Documents.LineBreak());
-                text.Inlines.Add(new System.Windows.Documents.Run(r.Name) { Foreground = Dim, FontSize = 12 });
-                _blockedList.Items.Add(new ListBoxItem { Content = text, Tag = r.Name });
-            }
-            if (_blockedList.Items.Count == 0)
-                _blockedList.Items.Add(new ListBoxItem { Content = new TextBlock { Text = "No blocked programs.", Foreground = Dim }, IsEnabled = false });
-            _unblock.IsEnabled = false;
+            foreach (var r in rules) _blockedList.Items.Add(Row(r.Path ?? "(no program)", r.Name, Dim, r.Name));
+            if (_blockedList.Items.Count == 0) _blockedList.Items.Add(InfoRow("No blocked programs.", Dim));
+            UpdateListButton(_blockedList, _unblock, "Remove block", _isAdmin);
+            SetCount(_blockedHeading, "Blocked programs", _blockedList, rules.Count);
         }
 
         private void RemoveBlock()
@@ -262,8 +298,10 @@ namespace AntiHvnc
                 _engine.RemoveUserTrust(path);
                 TrustChanged = true;
                 _trusted.Items.Remove(item);   // no need to re-check the other files
-                if (_trusted.Items.Count == 0) ShowPlaceholder("No trusted programs.");
-                _remove.IsEnabled = false;
+                int left = _trusted.Items.OfType<ListBoxItem>().Count(i => i.Tag is string);
+                if (left == 0) ShowPlaceholder("No trusted programs.");
+                else SetCount(_trustedHeading, "Trusted programs", _trusted, left);
+                UpdateListButton(_trusted, _remove, "Remove from trusted", true);
             }
             catch (Exception ex) { MessageBox.Show(this, "Could not update the trusted list:\n" + ex.Message, Title); }
         }
