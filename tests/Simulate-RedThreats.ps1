@@ -36,13 +36,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$valid = 'All', 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher'
+$valid = 'All', 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher', 'InjectedCode'
 # accept "-Scenario A,B" both from PowerShell (array) and from cmd / -File (one comma-separated string)
 $Scenario = @($Scenario | ForEach-Object { $_ -split '[,; ]+' } | Where-Object { $_ })
 foreach ($s in $Scenario) {
     if ($valid -notcontains $s) { throw "Unknown scenario '$s'. Use: $($valid -join ', ')" }
 }
-if ($Scenario -contains 'All') { $Scenario = 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher' }
+if ($Scenario -contains 'All') { $Scenario = 'HiddenDesktop', 'Masquerade', 'Mstsc', 'RatPorts', 'BrowserDebug', 'ShortLivedLauncher', 'InjectedCode' }
 
 $root = Join-Path $env:TEMP 'HvncSim'
 New-Item -ItemType Directory -Force -Path $root | Out-Null
@@ -130,14 +130,30 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 public static class PlainSim
 {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr VirtualAlloc(IntPtr lpAddress, UIntPtr dwSize, uint flAllocationType, uint flProtect);
+
     public static int Main(string[] args)
     {
         int seconds = 60, liveMs = 0;
         string launch = null, launchArgs = "";
+        if (Array.IndexOf(args, "--fake-injection") >= 0)
+        {
+            // Imitates reflective DLL injection INSIDE THIS TEST PROCESS ONLY: executable memory that no file backs,
+            // holding a copy of this program's own PE header. Nothing in it is ever executed.
+            IntPtr mem = VirtualAlloc(IntPtr.Zero, (UIntPtr)0x10000, 0x3000 /*MEM_COMMIT|MEM_RESERVE*/, 0x40 /*PAGE_EXECUTE_READWRITE*/);
+            if (mem != IntPtr.Zero)
+            {
+                var header = new byte[0x1000];
+                Marshal.Copy(Process.GetCurrentProcess().MainModule.BaseAddress, header, 0, header.Length);
+                Marshal.Copy(header, 0, mem, header.Length);
+            }
+        }
         var listeners = new List<TcpListener>();
         for (int i = 0; i < args.Length - 1; i++)
         {
@@ -236,6 +252,18 @@ try {
         } else {
             Write-Host '  Microsoft Edge not found - BrowserDebug skipped' -ForegroundColor Yellow
         }
+    }
+    if ($Scenario -contains 'InjectedCode') {
+        # a TEST program named msedge.exe (never the real browser) holds a program image in memory with no file behind it
+        $fakeDir = Join-Path $root 'injected'
+        New-Item -ItemType Directory -Force -Path $fakeDir | Out-Null
+        $fake = Join-Path $fakeDir 'msedge.exe'
+        Copy-Item -LiteralPath $plainExe -Destination $fake -Force
+        $p = Start-Process -FilePath $fake -ArgumentList "--seconds $($Seconds + 30) --fake-injection" -PassThru
+        [void]$started.Add($p)
+        Write-Host "  started a test program named msedge.exe (PID $($p.Id)) with a fake injected program image in its own memory"
+        [void]$expect.Add('Programs tab: msedge.exe from %TEMP%\HvncSim\injected = SUSPICIOUS (program code in memory that belongs to no file)')
+        Add-Expect 'InjectedCode' 'Process' 'msedge.exe' 0 'memory that belongs to NO file' 'exe'
     }
     if ($Scenario -contains 'ShortLivedLauncher') {
         if ($edge) {

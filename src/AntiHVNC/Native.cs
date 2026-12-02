@@ -202,6 +202,126 @@ namespace AntiHvnc
         }
 
         // =====================================================================
+        // Injected code in memory (reflective DLL injection / manual mapping)
+        // =====================================================================
+        // MEMORY_BASIC_INFORMATION (winnt.h). x64 layout: 2 pointers, DWORD AllocationProtect, WORD PartitionId
+        // (+2 padding), SIZE_T RegionSize, DWORD State, DWORD Protect, DWORD Type (+4 padding) = 48 bytes.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MEMORY_BASIC_INFORMATION
+        {
+            public IntPtr BaseAddress;
+            public IntPtr AllocationBase;
+            public uint AllocationProtect;
+            public ushort PartitionId;
+            public UIntPtr RegionSize;
+            public uint State;
+            public uint Protect;
+            public uint Type;
+        }
+
+        // SIZE_T VirtualQueryEx(HANDLE hProcess, LPCVOID lpAddress, PMEMORY_BASIC_INFORMATION lpBuffer, SIZE_T dwLength)
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern UIntPtr VirtualQueryEx(SafeProcessHandle hProcess, IntPtr lpAddress,
+            out MEMORY_BASIC_INFORMATION lpBuffer, UIntPtr dwLength);
+
+        // BOOL ReadProcessMemory(HANDLE hProcess, LPCVOID lpBaseAddress, LPVOID lpBuffer, SIZE_T nSize, SIZE_T *lpNumberOfBytesRead)
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ReadProcessMemory(SafeProcessHandle hProcess, IntPtr lpBaseAddress,
+            [Out] byte[] lpBuffer, UIntPtr nSize, out UIntPtr lpNumberOfBytesRead);
+
+        private const uint PROCESS_QUERY_INFORMATION = 0x0400, PROCESS_VM_READ = 0x0010;
+        private const uint MEM_COMMIT = 0x1000, MEM_PRIVATE = 0x20000, MEM_MAPPED = 0x40000;
+        private const uint PAGE_EXECUTE = 0x10, PAGE_EXECUTE_READ = 0x20, PAGE_EXECUTE_READWRITE = 0x40, PAGE_EXECUTE_WRITECOPY = 0x80;
+        private const uint PAGE_GUARD = 0x100, PAGE_NOACCESS = 0x01;
+
+        internal static bool IsExecutable(uint protect)
+        {
+            uint p = protect & 0xFF;   // without PAGE_GUARD / NOCACHE / WRITECOMBINE
+            return p == PAGE_EXECUTE || p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY;
+        }
+
+        internal static string ProtectText(uint protect)
+        {
+            switch (protect & 0xFF)
+            {
+                case PAGE_EXECUTE: return "execute";
+                case PAGE_EXECUTE_READ: return "execute+read";
+                case PAGE_EXECUTE_READWRITE: return "execute+read+WRITE";
+                case PAGE_EXECUTE_WRITECOPY: return "execute+write-copy";
+                default: return "0x" + protect.ToString("X");
+            }
+        }
+
+        /// <summary>True for the start of a Windows program image: "MZ", then "PE\0\0" at the offset stored at 0x3C.</summary>
+        internal static bool LooksLikePeHeader(byte[] buf, int length)
+        {
+            if (buf == null || length < 0x40 || buf[0] != (byte)'M' || buf[1] != (byte)'Z') return false;
+            int lfanew = BitConverter.ToInt32(buf, 0x3C);
+            if (lfanew < 0x40 || lfanew > length - 4) return false;
+            return buf[lfanew] == (byte)'P' && buf[lfanew + 1] == (byte)'E' && buf[lfanew + 2] == 0 && buf[lfanew + 3] == 0;
+        }
+
+        /// <summary>A program image found in memory that no file on disk backs.</summary>
+        public sealed class HiddenImage
+        {
+            public long Address;           // allocation base (where the PE header is)
+            public long ExecutableBytes;   // executable bytes in that allocation
+            public string Protection;      // most permissive executable protection seen
+        }
+
+        private const int MaxRegions = 200000;   // safety limit for one process's address space walk
+
+        /// <summary>
+        /// Walks a process's memory and returns allocations that are executable, NOT backed by an image file
+        /// (private or mapped memory), and start with a PE header - the footprint of reflective DLL injection or
+        /// manual mapping. JIT code (browsers' JavaScript engines, .NET) is executable private memory too, but it
+        /// never carries a PE header, so it is not reported. Read-only. <paramref name="error"/> is set when the
+        /// process cannot be opened or read (protected, or needs Administrator).
+        /// </summary>
+        public static List<HiddenImage> FindHiddenImages(int pid, out string error)
+        {
+            error = null;
+            var result = new List<HiddenImage>();
+            using (var h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid))
+            {
+                if (h.IsInvalid) { error = "cannot open the process (error " + Marshal.GetLastWin32Error() + ")"; return result; }
+
+                // pass 1: executable non-image memory, grouped by allocation
+                var exec = new Dictionary<long, HiddenImage>();
+                var mbiSize = (UIntPtr)Marshal.SizeOf<MEMORY_BASIC_INFORMATION>();
+                long addr = 0;
+                for (int i = 0; i < MaxRegions; i++)
+                {
+                    if (VirtualQueryEx(h, new IntPtr(addr), out var mbi, mbiSize) == UIntPtr.Zero) break;   // end of the address space
+                    long size = (long)mbi.RegionSize.ToUInt64();
+                    if (size <= 0) break;
+                    if (mbi.State == MEM_COMMIT && (mbi.Type == MEM_PRIVATE || mbi.Type == MEM_MAPPED) &&
+                        (mbi.Protect & PAGE_GUARD) == 0 && IsExecutable(mbi.Protect))
+                    {
+                        long ab = mbi.AllocationBase.ToInt64();
+                        if (!exec.TryGetValue(ab, out var img))
+                            exec[ab] = img = new HiddenImage { Address = ab, Protection = ProtectText(mbi.Protect) };
+                        img.ExecutableBytes += size;
+                        if ((mbi.Protect & 0xFF) == PAGE_EXECUTE_READWRITE) img.Protection = ProtectText(mbi.Protect);
+                    }
+                    long next = mbi.BaseAddress.ToInt64() + size;
+                    if (next <= addr) break;
+                    addr = next;
+                }
+
+                // pass 2: does the allocation start with a PE header?
+                var buf = new byte[0x1000];
+                foreach (var img in exec.Values)
+                {
+                    if (!ReadProcessMemory(h, new IntPtr(img.Address), buf, (UIntPtr)buf.Length, out var read)) continue;   // header page unreadable
+                    if (LooksLikePeHeader(buf, (int)read.ToUInt64())) result.Add(img);
+                }
+            }
+            return result;
+        }
+
+        // =====================================================================
         // TCP connections (IPv4 + IPv6, with owning PID)
         // =====================================================================
         [DllImport("iphlpapi.dll")]

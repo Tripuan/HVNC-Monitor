@@ -537,7 +537,8 @@ namespace AntiHvnc
         {
             if (_watcher != null) return;
             // remember the signature of programs from user folders while their file still exists (loaders delete themselves)
-            var w = new ProcessStartWatcher(path => Under(path, WritableRoots) ? Signature(path).Status == "Valid" : (bool?)null);
+            // (a file already gone counts as unknown, not unsigned: the check runs a moment after the start)
+            var w = new ProcessStartWatcher(path => !Under(path, WritableRoots) || !File.Exists(path) ? (bool?)null : Signature(path).Status == "Valid");
             try
             {
                 w.Start(tryStartEvents: IsAdmin);
@@ -596,6 +597,7 @@ namespace AntiHvnc
         private void UpdateModules(IEnumerable<ProcStatic> targets)
         {
             var result = new Dictionary<string, List<string>>();
+            var memory = new Dictionary<string, List<Native.HiddenImage>>();
             foreach (var t in targets)
             {
                 var bad = new List<string>();
@@ -616,8 +618,30 @@ namespace AntiHvnc
                 }
                 catch { }
                 result[t.Key] = bad;
+
+                // program images in memory with no file behind them (reflective injection / manual mapping)
+                try
+                {
+                    var hidden = Native.FindHiddenImages(t.Pid, out _);   // unreadable (protected / not admin): nothing to report
+                    if (hidden.Count > 0) memory[t.Key] = hidden;
+                }
+                catch { }
             }
             _modules = result;
+            _hiddenImages = memory;
+        }
+
+        private Dictionary<string, List<Native.HiddenImage>> _hiddenImages = new Dictionary<string, List<Native.HiddenImage>>();
+
+        /// <summary>Red reasons for program images found in memory without a file (at most 3 listed, then a count).</summary>
+        internal static IEnumerable<string> HiddenImageReasons(string processName, IList<Native.HiddenImage> images)
+        {
+            foreach (var img in images.Take(3))
+                yield return "Program code is running from memory that belongs to NO file inside " + processName +
+                             ": a hidden program image at 0x" + img.Address.ToString("X") + " (" + Math.Max(1, img.ExecutableBytes / 1024) +
+                             " KB, " + img.Protection + ") - the footprint of injected code (reflective DLL injection), how HVNC modules get into browsers";
+            if (images.Count > 3)
+                yield return "... and " + (images.Count - 3) + " more hidden program image(s) in " + processName;
         }
 
         // ------------------------------------------------------------------ desktops
@@ -1020,6 +1044,9 @@ namespace AntiHvnc
                         var dllHit = fileIntel ? _intel.MatchFile(IntelHash(m)) : null;
                         if (dllHit != null) reasons.AddRange(FileHitReasons(dllHit, "Loaded DLL " + System.IO.Path.GetFileName(m) + ": "));
                     }
+                if (_hiddenImages.TryGetValue(s.Key, out var hiddenImgs))
+                    foreach (var memText in HiddenImageReasons(s.Name, hiddenImgs))
+                        reasons.Add(new Reason("Red", memText));
 
                 // the program file itself is on the known-malware list (MalwareBazaar fingerprint)
                 ThreatIntel.Hit fileHit = fileIntel ? _intel.MatchFile(IntelHash(s.Path)) : null;

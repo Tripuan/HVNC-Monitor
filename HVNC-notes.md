@@ -73,6 +73,7 @@ which also cites MITRE ATT&CK and Elastic Security Labs. The notes below are par
 | Unsigned program in a user folder | Program is not signed (and not a Store app or trusted by you) and runs from AppData / Temp / Downloads / Desktop / ProgramData / Public | Orange |
 | Tampered or stolen-certificate program | Signature is broken (file changed after signing) or the signing certificate is revoked or distrusted by Windows (for a signature that is not valid, the signer's certificate is checked against the local revocation cache and Windows' list of distrusted certificates; never online, so a revocation Windows has not cached yet is not seen) | Red |
 | Explaining green | Valid signature, a Microsoft Store package, a file you marked as trusted (hash must still match), or AntiHVNC.exe itself (exe only - its own code mentions CreateDesktop) | Green |
+| HVNC module injected straight into memory (exe only) | Every ~30 s in browsers and Explorer: executable memory that no file backs (private or mapped) and that starts with a PE header - reflective DLL injection / manual mapping. JavaScript and .NET JIT code is executable private memory too, but never has a PE header, so it is not flagged. A scan of 132 processes on a development PC (24 Chrome processes, Explorer) found none. Header-wiped images are not detected | Red |
 | HVNC DLL injected into the browser | Unsigned DLLs from user folders loaded into browsers / Explorer (checked every ~30 s) | Red |
 | C2 on port 443 | Every connection on 443 / 8443 with its program, signer and host | Colour of the program |
 | C2 on any other port | Unknown or untrusted program with an outgoing connection to the Internet / LAN, or listening for incoming connections, on a port that is not in this table | Colour of the program |
@@ -125,15 +126,17 @@ malware, for 60 seconds, then stops and deletes everything. Open the monitor fir
 | `Mstsc` | Test program named `mstsc.exe` runs from `%TEMP%` | Red: "mstsc.exe … running outside System32" |
 | `RatPorts` | Listens on 127.0.0.1:56001 and :4782 (loopback only) | Two red Network rows (PureRAT / PureHVNC, Quasar) |
 | `BrowserDebug` | Edge with remote debugging, a Temp profile, started by PowerShell (a window opens) | `msedge.exe` red |
+| `InjectedCode` | A **test program named `msedge.exe`** in `%TEMP%\HvncSim\injected` (never the real browser) copies its own PE header into executable memory inside itself; nothing in it runs | That `msedge.exe` red: program code in memory that belongs to no file. Exe only |
 | `ShortLivedLauncher` | Unsigned `update-helper.exe` in `%TEMP%` starts Edge (Temp profile) and exits after 0.6 s | `msedge.exe` red: started by an UNSIGNED program (it has already exited). Exe only, needs the monitor running |
 
 Examples: `"Run red-threat test.cmd" HiddenDesktop,RatPorts`, or
 `powershell -ExecutionPolicy Bypass -File tests\Simulate-RedThreats.ps1 -Scenario Masquerade -Seconds 120`.
-Not simulated: a second browser on your real profile, or a DLL injected into the browser. Doing those
+Not simulated: a second browser on your real profile, or a DLL injected into the REAL browser (`InjectedCode`
+imitates it inside its own test process instead). Doing those
 safely would mean tampering with your real browser.
 
 **Automated version:** `tests\Test-Detections.ps1` starts the simulator, scans with `AntiHVNC.exe --report` and with
-`HvncEngine.ps1`, and fails unless every expected row is red with the expected reason (9 checks for the exe,
+`HvncEngine.ps1`, and fails unless every expected row is red with the expected reason (10 checks for the exe,
 8 for the PowerShell engine, about 40 s). The exe watches process starts from before the simulator runs
 (`--watch-seconds`), so the short-lived launcher is covered too. CI runs it on every push and pull request (job "Detection test"). The expectations come from the simulator
 itself (`-ExpectFile`), so a new scenario only needs `Add-Expect` lines in `Simulate-RedThreats.ps1`.
