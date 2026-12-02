@@ -23,8 +23,9 @@ param(
     [string]$Exe,
     [ValidateSet('Both', 'Exe', 'PowerShell')][string]$Engine = 'Both',
     [string[]]$Scenario = 'All',
-    # time for the scenarios (Edge in particular) to start before the first scan
-    [ValidateRange(3, 120)][int]$WarmupSeconds = 15,
+    # time for the scenarios to start before the scan (Edge to open; the screen-stream imitation needs 20 s of
+    # steady upload before it counts)
+    [ValidateRange(3, 120)][int]$WarmupSeconds = 28,
     # where the reports and the result summary go (kept for CI artifacts)
     [string]$OutDir
 )
@@ -37,6 +38,7 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $expectFile = Join-Path $OutDir 'expected.json'
 $stopFile = Join-Path $OutDir 'stop.flag'
 $utf8 = New-Object Text.UTF8Encoding($false)
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 # a reused -OutDir may still hold the previous run's files; a stale stop.flag would end the simulator at once
 foreach ($f in $expectFile, $stopFile, (Join-Path $OutDir 'exe-report.csv'), (Join-Path $OutDir 'ps-engine.json')) {
     Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
@@ -89,6 +91,10 @@ function Test-Expectations([string]$engineName, [string]$engineKey, $rows, $expe
     $failed = 0
     # some checks exist only in the exe (e.g. the process-start watcher): skip them for the other engine
     $expected = @($expected | Where-Object { -not $_.engines -or (($_.engines -split ',') -contains $engineKey) })
+    # some need Administrator (e.g. upload counters): skip them when this test does not run elevated
+    $skipped = @($expected | Where-Object { $_.adminOnly -and -not $isAdmin })
+    foreach ($e in $skipped) { Write-Host ("  SKIP  {0,-13} {1} (needs Administrator)" -f $e.scenario, $e.reason) -ForegroundColor DarkGray }
+    $expected = @($expected | Where-Object { -not ($_.adminOnly -and -not $isAdmin) })
     foreach ($e in $expected) {
         $cands = @($rows | Where-Object {
                 $_.Category -eq $e.category -and $_.Program -eq $e.program -and ($e.port -eq 0 -or $_.Port -eq $e.port)

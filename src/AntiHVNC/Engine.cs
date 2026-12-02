@@ -545,6 +545,14 @@ namespace AntiHvnc
                 _watcher = w;
             }
             catch (Exception) { w.Dispose(); }
+
+            // upload rates per program (screen streaming); Windows only allows the byte counters as Administrator
+            if (IsAdmin && _upload == null)
+            {
+                var u = new UploadMonitor();
+                try { u.Start(); _upload = u; }
+                catch (Exception) { u.Dispose(); }
+            }
         }
 
         public void StopProcessWatch()
@@ -552,6 +560,24 @@ namespace AntiHvnc
             var w = _watcher;
             _watcher = null;
             w?.Dispose();
+            var u = _upload;
+            _upload = null;
+            u?.Dispose();
+        }
+
+        private volatile UploadMonitor _upload;
+
+        /// <summary>True when upload rates are being measured (Administrator, window or --watch-seconds mode).</summary>
+        public bool MeasuringUploads => _upload?.Available == true;
+
+        /// <summary>Reason for a steady upload from a program that is not validly signed: Red when the program already
+        /// has a Red finding (e.g. windows on a hidden desktop), otherwise Orange.</summary>
+        public static Tuple<string, string> SteadyUploadReason(SteadyUpload up, bool otherRedFinding)
+        {
+            if (up == null) return null;
+            string text = "Steady upload of about " + Math.Round(up.AverageBytesPerSecond / 1024) + " KB/s for " + (int)up.Seconds +
+                          " s from this unsigned program - like a screen being streamed (HVNC sends the hidden desktop's picture this way)";
+            return Tuple.Create(otherRedFinding ? "Red" : "Orange", text);
         }
 
         /// <summary>
@@ -1071,6 +1097,12 @@ namespace AntiHvnc
                     bool otherRed = reasons.Any(r => r.S == "Red");
                     foreach (var mem in HiddenImageReasons(s.Name, hiddenImgs, otherRed))
                         reasons.Add(new Reason(mem.Item1, mem.Item2));
+                }
+                // steady upload (screen streaming), only for programs that are not validly signed / trusted
+                if (s.Base == "Orange" && _upload != null)
+                {
+                    var up = SteadyUploadReason(_upload.GetSteady(s.Pid), reasons.Any(r => r.S == "Red"));
+                    if (up != null) reasons.Add(new Reason(up.Item1, up.Item2));
                 }
                 if (_memoryIncomplete.Contains(s.Key))
                     reasons.Add(new Reason("Orange", "The memory of " + s.Name + " could not be checked completely for injected code (" +
