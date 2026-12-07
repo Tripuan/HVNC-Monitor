@@ -379,7 +379,8 @@ $script:HvncSev = @{ Green = 0; Gray = 1; Orange = 2; Red = 3 }
 $script:HvncTag = @{ Green = 'OK'; Gray = 'UNVERIFIED'; Orange = 'UNKNOWN'; Red = 'SUSPICIOUS' }
 
 # Ports to watch. Kind: Web = HTTPS (where HVNC/C2 traffic hides), Remote = legitimate remote-desktop tools,
-# Rat = default ports of common RATs that ship HVNC modules, Malware = ports seen only for HVNC C2.
+# Rat = default ports of common RATs that ship HVNC modules, Weak = an attack-tool default that legitimate software
+# also uses (Orange at most), Malware = ports seen only for HVNC C2.
 $script:HvncPorts = @{}
 function Add-HvncPort($Ports, [string]$Name, [string]$Kind) {
     foreach ($p in @($Ports)) { $script:HvncPorts[[int]$p] = [pscustomobject]@{ Name = $Name; Kind = $Kind } }
@@ -397,6 +398,8 @@ Add-HvncPort 22                         'SSH'                            'Remote
 Add-HvncPort @(56001, 56002, 56003)     'PureRAT / PureHVNC C2'          'Malware'
 Add-HvncPort 2404                       'Remcos RAT default'             'Rat'
 Add-HvncPort 4782                       'Quasar RAT default'             'Rat'
+# Weak = a RAT / attack-tool default that legitimate software also uses (4444: Selenium Grid, I2P, test servers): Orange at most
+Add-HvncPort 4444                       'Metasploit / Meterpreter default' 'Weak'
 Add-HvncPort 5552                       'njRAT default'                  'Rat'
 Add-HvncPort @(6606, 7707, 8808)        'AsyncRAT / VenomRAT default'    'Rat'
 Add-HvncPort 7000                       'XWorm default'                  'Rat'
@@ -410,8 +413,8 @@ $script:HvncSystemNames      = @('svchost', 'lsass', 'services', 'wininit', 'win
                                  'taskhostw', 'sihost', 'ctfmon', 'dllhost', 'rundll32', 'conhost', 'runtimebroker',
                                  'mstsc', 'explorer', 'regsvr32', 'mshta', 'wscript', 'cscript', 'dwm', 'fontdrvhost',
                                  'lsaiso', 'wuauclt', 'userinit', 'taskmgr', 'searchindexer')
-$script:HvncWritableRoots    = @($env:LOCALAPPDATA, $env:APPDATA, $env:TEMP, $env:ProgramData, $env:PUBLIC,
-                                 (Join-Path $env:USERPROFILE 'Downloads'), (Join-Path $env:USERPROFILE 'Desktop'))
+# the whole user profile (AppData, Documents, Downloads, Desktop, ...), Temp, ProgramData and Public
+$script:HvncWritableRoots    = @($env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA, $env:TEMP, $env:ProgramData, $env:PUBLIC)
 $script:HvncTempRoots        = @($env:TEMP, (Join-Path $env:LOCALAPPDATA 'Temp'), (Join-Path $env:windir 'Temp'))
 $script:HvncTrustedRoots     = @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)})
 
@@ -651,7 +654,7 @@ function Get-HvncProcStatic($P, $ByPid) {
             }
         }
         if ($base -ne 'Green' -and (Test-HvncUnder $path $script:HvncWritableRoots)) {
-            Add-HvncReason $reasons Orange 'Runs from a user-writable folder (AppData / Temp / Downloads / ProgramData)'
+            Add-HvncReason $reasons Orange 'Runs from a user-writable folder (your user folders such as Documents or Downloads, AppData, Temp, ProgramData)'
         }
         if ($baseName -eq 'mstsc' -and -not (Test-HvncUnder $path @("$env:windir\System32", "$env:windir\SysWOW64"))) {
             Add-HvncReason $reasons Red "mstsc.exe (Remote Desktop client) running outside System32: $path"
@@ -835,7 +838,8 @@ function Get-HvncConnections($ProcIndex) {
         $include = $false
         if ($port) { $include = $true }
         elseif (($plevel -eq 'Red' -or $plevel -eq 'Orange') -and $scope -ne 'Loopback') { $include = $true }
-        if ($state -eq 'Listen' -and $scope -eq 'Loopback' -and (-not $port -or $port.Kind -eq 'Web')) { $include = $false }
+        # a weak port listening on this PC only (Selenium Grid, I2P, a dev server on 127.0.0.1:4444) is not worth a row
+        if ($state -eq 'Listen' -and $scope -eq 'Loopback' -and (-not $port -or $port.Kind -eq 'Web' -or $port.Kind -eq 'Weak')) { $include = $false }
         if (-not $include) { continue }
 
         # one row per program + direction + remote address + port (local ports differ per socket)
@@ -853,6 +857,10 @@ function Get-HvncConnections($ProcIndex) {
                 'Malware' {
                     $level = 'Red'
                     Add-HvncReason $why Red ("Port {0} is used by {1} infrastructure" -f $svcPort, $port.Name)
+                }
+                'Weak' {
+                    $level = Get-HvncMaxLevel @([pscustomobject]@{ S = 'Orange' }) $level
+                    Add-HvncReason $why Orange ("Port {0} is the {1} port - but Selenium Grid, I2P and test servers use it too, so check which program this is" -f $svcPort, $port.Name)
                 }
                 'Rat' {
                     if ($plevel -eq 'Green') {
@@ -1103,7 +1111,7 @@ function Get-HvncStartupItem($Entry) {
                     Add-HvncReason $reasons Red ("UNSIGNED program that starts automatically and can create hidden desktops ({0}) - core HVNC capability" -f ($apis -join ', '))
                 }
                 if (Test-HvncUnder $path $script:HvncWritableRoots) {
-                    Add-HvncReason $reasons Orange 'Lives in a user-writable folder (AppData / Temp / Downloads / ProgramData / Desktop) - where loaders hide'
+                    Add-HvncReason $reasons Orange 'Lives in a user-writable folder (your user folders such as Documents or Downloads, AppData, Temp, ProgramData) - where loaders hide'
                 }
             }
         }

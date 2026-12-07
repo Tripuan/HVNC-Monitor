@@ -68,9 +68,10 @@ Phases 1 and 2 are done (released up to v1.5.2). Code signing (1.6) moved here a
 | [3.4](https://github.com/Tripuan/HVNC-Monitor/issues/44) | **Update check** | A **Check for updates** button and an optional daily check (off by default), compared with the latest GitHub release; download with SHA-256 check, replaced only after a confirmation. Trust list and settings kept. | S |
 | [3.5](https://github.com/Tripuan/HVNC-Monitor/issues/45) | **Russian user interface** | All texts in one place; English by default, Russian selectable in Settings. Reports and logs stay in English. | M |
 | [3.6](https://github.com/Tripuan/HVNC-Monitor/issues/18) | **Code signing through SignPath Foundation** | Free signing for OSI-licensed projects; the certificate is issued to "SignPath Foundation". Repo: a `CODE_SIGNING.md` "Code signing policy" (required SignPath wording, team roles, privacy statement, system changes), an uninstall section in the README and one product name ("HVNC Monitor"). Owner: two-factor authentication, apply at signpath.org, set up the SignPath project. Then `release.yml` submits the exe through SignPath's GitHub action and waits for manual approval. | M |
+| [3.7](https://github.com/Tripuan/HVNC-Monitor/issues/50) | **Programs that call home (beaconing)** | A connection watcher (TCP/IP connect events as Administrator, a fast poll otherwise) sees the short, repeated connections a RAT makes to its server, which 3-second snapshots miss. Orange when a program that is not validly signed connects to the same address at least 4 times at a regular interval; Red with another Red finding, a RAT / C2 port or a threat-data address. Signed programs are never flagged for this alone. Exe only. Found with the owner's malware test kit. | M |
 
-**Order:** 3.1 → 3.3 → 3.2 (strongest new signals first), then 3.4 and 3.5. The repo part of 3.6 can go first, because the SignPath application takes time.
-**Release:** v1.6.0 when 3.1–3.3 are merged (signed, if SignPath has accepted the project by then); 3.4 and 3.5 may follow in v1.6.x.
+**Order:** 3.1 → 3.7 → 3.3 → 3.2 (strongest new signals first), then 3.4 and 3.5. The repo part of 3.6 can go first, because the SignPath application takes time.
+**Release:** v1.6.0 when 3.1–3.3 and 3.7 are merged (signed, if SignPath has accepted the project by then); 3.4 and 3.5 may follow in v1.6.x.
 
 ---
 

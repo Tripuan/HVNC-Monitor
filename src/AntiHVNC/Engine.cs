@@ -39,7 +39,8 @@ namespace AntiHvnc
         public sealed class PortInfo { public string Name, Kind; }
 
         /// Kind: Web = HTTPS (where HVNC / C2 traffic hides), Remote = legitimate remote-desktop tools,
-        /// Rat = default ports of common RATs that ship HVNC modules, Malware = ports seen only for HVNC C2.
+        /// Rat = default ports of common RATs that ship HVNC modules, Weak = an attack-tool default that legitimate software
+        /// also uses (Orange at most), Malware = ports seen only for HVNC C2.
         public static readonly Dictionary<int, PortInfo> Ports = BuildPorts();
 
         private static Dictionary<int, PortInfo> BuildPorts()
@@ -59,6 +60,9 @@ namespace AntiHvnc
             Add("PureRAT / PureHVNC C2", "Malware", 56001, 56002, 56003);
             Add("Remcos RAT default", "Rat", 2404);
             Add("Quasar RAT default", "Rat", 4782);
+            // Weak = a RAT / attack-tool default that legitimate software also uses (4444: Selenium Grid, I2P, test servers):
+            // Orange at most, never Red on its own
+            Add("Metasploit / Meterpreter default", "Weak", 4444);
             Add("njRAT default", "Rat", 5552);
             Add("AsyncRAT / VenomRAT default", "Rat", 6606, 7707, 8808);
             Add("XWorm default", "Rat", 7000);
@@ -79,7 +83,12 @@ namespace AntiHvnc
         private static string Env(string n) => Environment.GetEnvironmentVariable(n);
         private static readonly string WinDir = Env("windir");
         private static readonly string UserProfile = Env("USERPROFILE");
-        private static readonly string[] WritableRoots = { Env("LOCALAPPDATA"), Env("APPDATA"), Env("TEMP"), Env("ProgramData"), Env("PUBLIC"),
+        // the whole user profile (AppData, Documents, Downloads, Desktop, ...), Temp, ProgramData and Public: any program
+        // running as the user can write there
+        private static readonly string[] WritableRoots = { UserProfile, Env("LOCALAPPDATA"), Env("APPDATA"), Env("TEMP"), Env("ProgramData"), Env("PUBLIC") };
+        // the narrower set for the exited-parent loader rule, which can be Red: unsigned CLIs and portable tools elsewhere in
+        // the profile (scoop shims, cargo / go bin folders, a tools folder) often open a browser and quit, so they must not count there
+        private static readonly string[] LoaderRoots = { Env("LOCALAPPDATA"), Env("APPDATA"), Env("TEMP"), Env("ProgramData"), Env("PUBLIC"),
             Combine(UserProfile, "Downloads"), Combine(UserProfile, "Desktop") };
         private static readonly string[] TempRoots = { Env("TEMP"), Combine(Env("LOCALAPPDATA"), "Temp"), Combine(WinDir, "Temp") };
         private static readonly string[] TrustedRoots = { WinDir, Env("ProgramFiles"), Env("ProgramFiles(x86)") };
@@ -400,7 +409,7 @@ namespace AntiHvnc
                         reasons.Add(new Reason("Red", "UNSIGNED program that can create hidden desktops (" + string.Join(", ", apis) + ") - core HVNC capability"));
                 }
                 if (s.Base != "Green" && Under(p.Path, WritableRoots))
-                    reasons.Add(new Reason("Orange", "Runs from a user-writable folder (AppData / Temp / Downloads / ProgramData)"));
+                    reasons.Add(new Reason("Orange", "Runs from a user-writable folder (your user folders such as Documents or Downloads, AppData, Temp, ProgramData)"));
 
                 if (s.BaseName == "mstsc" && !Under(p.Path, SystemDirs))
                     reasons.Add(new Reason("Red", "mstsc.exe (Remote Desktop client) running outside System32: " + p.Path));
@@ -492,7 +501,7 @@ namespace AntiHvnc
                     signedNow: exists && Signature(parentPath).Status == "Valid",
                     // a process already running when watching began has no real lifetime: never "loader-like"
                     lifetime: parentRecord == null || parentRecord.Initial ? null : parentRecord.Lifetime,
-                    inUserFolder: Under(parentPath, WritableRoots));
+                    inUserFolder: Under(parentPath, LoaderRoots));
                 if (r != null) reasons.Add(new Reason(r.Item1, r.Item2));
             }
         }
@@ -941,7 +950,7 @@ namespace AntiHvnc
                     if (apis.Count > 0)
                         reasons.Add(new Reason("Red", "UNSIGNED program that starts automatically and can create hidden desktops (" + string.Join(", ", apis) + ") - core HVNC capability"));
                     if (Under(path, WritableRoots))
-                        reasons.Add(new Reason("Orange", "Lives in a user-writable folder (AppData / Temp / Downloads / ProgramData / Desktop) - where loaders hide"));
+                        reasons.Add(new Reason("Orange", "Lives in a user-writable folder (your user folders such as Documents or Downloads, AppData, Temp, ProgramData) - where loaders hide"));
                 }
                 if (_intel.FileCount > 0)
                 {
@@ -1047,7 +1056,8 @@ namespace AntiHvnc
                 }
 
                 bool include = hit != null || port != null || ((plevel == "Red" || plevel == "Orange") && scope != "Loopback");
-                if (state == "Listen" && scope == "Loopback" && (port == null || port.Kind == "Web")) include = false;
+                // a weak port listening on this PC only (Selenium Grid, I2P, a dev server on 127.0.0.1:4444) is not worth a row
+                if (state == "Listen" && scope == "Loopback" && (port == null || port.Kind == "Web" || port.Kind == "Weak")) include = false;
                 if (!include) continue;
 
                 // one row per program + direction + remote address + port (local ports differ per socket)
@@ -1077,6 +1087,10 @@ namespace AntiHvnc
                                 why.Add(new Reason("Red", "Port " + svcPort + " is a common " + port.Name + " port and the program is not trusted"));
                             }
                             break;
+                        case "Weak":
+                            level = MaxLevel(new[] { new Reason("Orange", "") }, level);
+                            why.Add(new Reason("Orange", "Port " + svcPort + " is the " + port.Name + " port - but Selenium Grid, I2P and test servers use it too, so check which program this is"));
+                            break;
                         case "Remote":
                             level = MaxLevel(new[] { new Reason("Orange", "") }, level);
                             if (dir == "Inbound") why.Add(new Reason("Orange", "Someone is connected INTO this PC via " + port.Name));
@@ -1104,7 +1118,7 @@ namespace AntiHvnc
                     level = MaxLevel(new[] { new Reason(hit.Level, "") }, level);
                     why.Insert(0, new Reason(hit.Level, threat));
                     if (!string.IsNullOrEmpty(hit.Ref)) why.Insert(1, new Reason("Info", "Threat report: " + hit.Ref, true));
-                    if (port == null || port.Kind == "Web")
+                    if (port == null || port.Kind == "Web" || port.Kind == "Weak")
                     {
                         kind = "C2";
                         svcName = (string.IsNullOrEmpty(hit.Family) ? "malware" : hit.Family) + " C2" + (port != null ? " over " + port.Name : "");
