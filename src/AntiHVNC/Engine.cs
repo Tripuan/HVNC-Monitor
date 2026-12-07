@@ -1056,7 +1056,8 @@ namespace AntiHvnc
                 }
 
                 bool include = hit != null || port != null || ((plevel == "Red" || plevel == "Orange") && scope != "Loopback");
-                if (state == "Listen" && scope == "Loopback" && (port == null || port.Kind == "Web")) include = false;
+                // a weak port listening on this PC only (Selenium Grid, I2P, a dev server on 127.0.0.1:4444) is not worth a row
+                if (state == "Listen" && scope == "Loopback" && (port == null || port.Kind == "Web" || port.Kind == "Weak")) include = false;
                 if (!include) continue;
 
                 // one row per program + direction + remote address + port (local ports differ per socket)
@@ -1117,7 +1118,7 @@ namespace AntiHvnc
                     level = MaxLevel(new[] { new Reason(hit.Level, "") }, level);
                     why.Insert(0, new Reason(hit.Level, threat));
                     if (!string.IsNullOrEmpty(hit.Ref)) why.Insert(1, new Reason("Info", "Threat report: " + hit.Ref, true));
-                    if (port == null || port.Kind == "Web")
+                    if (port == null || port.Kind == "Web" || port.Kind == "Weak")
                     {
                         kind = "C2";
                         svcName = (string.IsNullOrEmpty(hit.Family) ? "malware" : hit.Family) + " C2" + (port != null ? " over " + port.Name : "");

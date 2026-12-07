@@ -25,6 +25,23 @@ namespace AntiHvnc.Tests
         }
 
         [Fact]
+        public void ALoopbackListenerOnAWeakPortGetsNoRow()
+        {
+            // Selenium Grid, I2P or a dev server on 127.0.0.1:4444 must not show up in the Network tab
+            System.Net.Sockets.TcpListener l;
+            try { l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 4444); l.Start(); }
+            catch (System.Net.Sockets.SocketException) { return; }   // port in use on this machine: nothing to test
+            var dir = TestDirs.New();
+            try
+            {
+                var snap = new Engine(dir).Scan();
+                int pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+                Assert.DoesNotContain(snap.Connections, c => c.Pid == pid && c.Port == 4444);
+            }
+            finally { l.Stop(); TestDirs.Delete(dir); }
+        }
+
+        [Fact]
         public void EveryPortHasANameAndAValidKind()
         {
             var kinds = new[] { "Web", "Remote", "Rat", "Weak", "Malware" };

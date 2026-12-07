@@ -292,6 +292,7 @@ namespace AntiHvnc
                     case "Malware": color = "always red"; break;
                     case "Rat": color = "red if program untrusted"; break;
                     case "Remote": color = "orange"; break;
+                    case "Weak": color = "orange at most"; break;
                     default: color = "colour of the program"; break;
                 }
                 return g.Key.PadRight(30) + " " + ports.PadRight(22) + " " + color;

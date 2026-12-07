@@ -432,7 +432,7 @@ foreach ($n in 'G1', 'G2', 'HealthIcon', 'HealthTitle', 'HealthSub', 'BtnAdmin',
 $portLines = $script:HvncPorts.GetEnumerator() | Group-Object { $_.Value.Name } | ForEach-Object {
     $ports = ($_.Group | ForEach-Object { $_.Key } | Sort-Object) -join ', '
     $kind = $_.Group[0].Value.Kind
-    $color = switch ($kind) { 'Malware' { 'always red' } 'Rat' { 'red if program untrusted' } 'Remote' { 'orange' } default { 'colour of the program' } }
+    $color = switch ($kind) { 'Malware' { 'always red' } 'Rat' { 'red if program untrusted' } 'Remote' { 'orange' } 'Weak' { 'orange at most' } default { 'colour of the program' } }
     '{0,-30} {1,-22} {2}' -f $_.Name, $ports, $color
 } | Sort-Object
 $ui.GuidePorts.Text = ($portLines -join "`n")

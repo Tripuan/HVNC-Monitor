@@ -838,7 +838,8 @@ function Get-HvncConnections($ProcIndex) {
         $include = $false
         if ($port) { $include = $true }
         elseif (($plevel -eq 'Red' -or $plevel -eq 'Orange') -and $scope -ne 'Loopback') { $include = $true }
-        if ($state -eq 'Listen' -and $scope -eq 'Loopback' -and (-not $port -or $port.Kind -eq 'Web')) { $include = $false }
+        # a weak port listening on this PC only (Selenium Grid, I2P, a dev server on 127.0.0.1:4444) is not worth a row
+        if ($state -eq 'Listen' -and $scope -eq 'Loopback' -and (-not $port -or $port.Kind -eq 'Web' -or $port.Kind -eq 'Weak')) { $include = $false }
         if (-not $include) { continue }
 
         # one row per program + direction + remote address + port (local ports differ per socket)
