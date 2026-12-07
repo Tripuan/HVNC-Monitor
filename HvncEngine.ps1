@@ -379,7 +379,8 @@ $script:HvncSev = @{ Green = 0; Gray = 1; Orange = 2; Red = 3 }
 $script:HvncTag = @{ Green = 'OK'; Gray = 'UNVERIFIED'; Orange = 'UNKNOWN'; Red = 'SUSPICIOUS' }
 
 # Ports to watch. Kind: Web = HTTPS (where HVNC/C2 traffic hides), Remote = legitimate remote-desktop tools,
-# Rat = default ports of common RATs that ship HVNC modules, Malware = ports seen only for HVNC C2.
+# Rat = default ports of common RATs that ship HVNC modules, Weak = an attack-tool default that legitimate software
+# also uses (Orange at most), Malware = ports seen only for HVNC C2.
 $script:HvncPorts = @{}
 function Add-HvncPort($Ports, [string]$Name, [string]$Kind) {
     foreach ($p in @($Ports)) { $script:HvncPorts[[int]$p] = [pscustomobject]@{ Name = $Name; Kind = $Kind } }
@@ -397,7 +398,8 @@ Add-HvncPort 22                         'SSH'                            'Remote
 Add-HvncPort @(56001, 56002, 56003)     'PureRAT / PureHVNC C2'          'Malware'
 Add-HvncPort 2404                       'Remcos RAT default'             'Rat'
 Add-HvncPort 4782                       'Quasar RAT default'             'Rat'
-Add-HvncPort 4444                       'Metasploit / Meterpreter default' 'Rat'
+# Weak = a RAT / attack-tool default that legitimate software also uses (4444: Selenium Grid, I2P, test servers): Orange at most
+Add-HvncPort 4444                       'Metasploit / Meterpreter default' 'Weak'
 Add-HvncPort 5552                       'njRAT default'                  'Rat'
 Add-HvncPort @(6606, 7707, 8808)        'AsyncRAT / VenomRAT default'    'Rat'
 Add-HvncPort 7000                       'XWorm default'                  'Rat'
@@ -854,6 +856,10 @@ function Get-HvncConnections($ProcIndex) {
                 'Malware' {
                     $level = 'Red'
                     Add-HvncReason $why Red ("Port {0} is used by {1} infrastructure" -f $svcPort, $port.Name)
+                }
+                'Weak' {
+                    $level = Get-HvncMaxLevel @([pscustomobject]@{ S = 'Orange' }) $level
+                    Add-HvncReason $why Orange ("Port {0} is the {1} port - but Selenium Grid, I2P and test servers use it too, so check which program this is" -f $svcPort, $port.Name)
                 }
                 'Rat' {
                     if ($plevel -eq 'Green') {

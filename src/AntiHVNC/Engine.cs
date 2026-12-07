@@ -39,7 +39,8 @@ namespace AntiHvnc
         public sealed class PortInfo { public string Name, Kind; }
 
         /// Kind: Web = HTTPS (where HVNC / C2 traffic hides), Remote = legitimate remote-desktop tools,
-        /// Rat = default ports of common RATs that ship HVNC modules, Malware = ports seen only for HVNC C2.
+        /// Rat = default ports of common RATs that ship HVNC modules, Weak = an attack-tool default that legitimate software
+        /// also uses (Orange at most), Malware = ports seen only for HVNC C2.
         public static readonly Dictionary<int, PortInfo> Ports = BuildPorts();
 
         private static Dictionary<int, PortInfo> BuildPorts()
@@ -59,7 +60,9 @@ namespace AntiHvnc
             Add("PureRAT / PureHVNC C2", "Malware", 56001, 56002, 56003);
             Add("Remcos RAT default", "Rat", 2404);
             Add("Quasar RAT default", "Rat", 4782);
-            Add("Metasploit / Meterpreter default", "Rat", 4444);
+            // Weak = a RAT / attack-tool default that legitimate software also uses (4444: Selenium Grid, I2P, test servers):
+            // Orange at most, never Red on its own
+            Add("Metasploit / Meterpreter default", "Weak", 4444);
             Add("njRAT default", "Rat", 5552);
             Add("AsyncRAT / VenomRAT default", "Rat", 6606, 7707, 8808);
             Add("XWorm default", "Rat", 7000);
@@ -83,6 +86,10 @@ namespace AntiHvnc
         // the whole user profile (AppData, Documents, Downloads, Desktop, ...), Temp, ProgramData and Public: any program
         // running as the user can write there
         private static readonly string[] WritableRoots = { UserProfile, Env("LOCALAPPDATA"), Env("APPDATA"), Env("TEMP"), Env("ProgramData"), Env("PUBLIC") };
+        // the narrower set for the exited-parent loader rule, which can be Red: unsigned CLIs and portable tools elsewhere in
+        // the profile (scoop shims, cargo / go bin folders, a tools folder) often open a browser and quit, so they must not count there
+        private static readonly string[] LoaderRoots = { Env("LOCALAPPDATA"), Env("APPDATA"), Env("TEMP"), Env("ProgramData"), Env("PUBLIC"),
+            Combine(UserProfile, "Downloads"), Combine(UserProfile, "Desktop") };
         private static readonly string[] TempRoots = { Env("TEMP"), Combine(Env("LOCALAPPDATA"), "Temp"), Combine(WinDir, "Temp") };
         private static readonly string[] TrustedRoots = { WinDir, Env("ProgramFiles"), Env("ProgramFiles(x86)") };
         private static readonly string[] WindowsAppsRoot = { Combine(Env("ProgramFiles"), "WindowsApps") };
@@ -494,7 +501,7 @@ namespace AntiHvnc
                     signedNow: exists && Signature(parentPath).Status == "Valid",
                     // a process already running when watching began has no real lifetime: never "loader-like"
                     lifetime: parentRecord == null || parentRecord.Initial ? null : parentRecord.Lifetime,
-                    inUserFolder: Under(parentPath, WritableRoots));
+                    inUserFolder: Under(parentPath, LoaderRoots));
                 if (r != null) reasons.Add(new Reason(r.Item1, r.Item2));
             }
         }
@@ -1078,6 +1085,10 @@ namespace AntiHvnc
                                 level = "Red";
                                 why.Add(new Reason("Red", "Port " + svcPort + " is a common " + port.Name + " port and the program is not trusted"));
                             }
+                            break;
+                        case "Weak":
+                            level = MaxLevel(new[] { new Reason("Orange", "") }, level);
+                            why.Add(new Reason("Orange", "Port " + svcPort + " is the " + port.Name + " port - but Selenium Grid, I2P and test servers use it too, so check which program this is"));
                             break;
                         case "Remote":
                             level = MaxLevel(new[] { new Reason("Orange", "") }, level);

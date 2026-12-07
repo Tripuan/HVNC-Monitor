@@ -17,7 +17,7 @@ namespace AntiHvnc.Tests
         [InlineData(56003, "Malware")]
         [InlineData(4782, "Rat")]
         [InlineData(2404, "Rat")]
-        [InlineData(4444, "Rat")]   // Metasploit / Meterpreter default, also used by many RATs
+        [InlineData(4444, "Weak")]  // Metasploit / Meterpreter default, but also Selenium Grid / I2P: Orange at most
         public void KnownPortsHaveTheRightKind(int port, string kind)
         {
             Assert.True(Engine.Ports.ContainsKey(port), "port " + port + " missing");
@@ -27,7 +27,7 @@ namespace AntiHvnc.Tests
         [Fact]
         public void EveryPortHasANameAndAValidKind()
         {
-            var kinds = new[] { "Web", "Remote", "Rat", "Malware" };
+            var kinds = new[] { "Web", "Remote", "Rat", "Weak", "Malware" };
             foreach (var p in Engine.Ports)
             {
                 Assert.False(string.IsNullOrWhiteSpace(p.Value.Name), "port " + p.Key);
