@@ -247,6 +247,24 @@ namespace AntiHvnc.Tests
         }
 
         [Fact]
+        public void DocumentsCountsAsAUserWritableFolder()
+        {
+            // any folder in the user profile, not only AppData / Downloads / Desktop (a test kit ran from Documents)
+            var dir = TestDirs.New();
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (string.IsNullOrEmpty(docs) || !Directory.Exists(docs)) return;
+            string exe = Path.Combine(docs, "hvnc-startup-test-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.WriteAllText(exe, "unsigned test file");
+            try
+            {
+                var i = new Engine(dir).StartupItem(new StartupEntry { Location = "Run key (this user)", Name = "Test", Command = "\"" + exe + "\"" });
+                Assert.Equal("Orange", i.Level);
+                Assert.Contains("user-writable folder", i.Reasons);
+            }
+            finally { File.Delete(exe); TestDirs.Delete(dir); }
+        }
+
+        [Fact]
         public void InlineScriptHostIsOrange()
         {
             var i = Item("powershell.exe -w hidden -EncodedCommand SQBFAFgA");

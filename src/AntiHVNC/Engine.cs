@@ -59,6 +59,7 @@ namespace AntiHvnc
             Add("PureRAT / PureHVNC C2", "Malware", 56001, 56002, 56003);
             Add("Remcos RAT default", "Rat", 2404);
             Add("Quasar RAT default", "Rat", 4782);
+            Add("Metasploit / Meterpreter default", "Rat", 4444);
             Add("njRAT default", "Rat", 5552);
             Add("AsyncRAT / VenomRAT default", "Rat", 6606, 7707, 8808);
             Add("XWorm default", "Rat", 7000);
@@ -79,8 +80,9 @@ namespace AntiHvnc
         private static string Env(string n) => Environment.GetEnvironmentVariable(n);
         private static readonly string WinDir = Env("windir");
         private static readonly string UserProfile = Env("USERPROFILE");
-        private static readonly string[] WritableRoots = { Env("LOCALAPPDATA"), Env("APPDATA"), Env("TEMP"), Env("ProgramData"), Env("PUBLIC"),
-            Combine(UserProfile, "Downloads"), Combine(UserProfile, "Desktop") };
+        // the whole user profile (AppData, Documents, Downloads, Desktop, ...), Temp, ProgramData and Public: any program
+        // running as the user can write there
+        private static readonly string[] WritableRoots = { UserProfile, Env("LOCALAPPDATA"), Env("APPDATA"), Env("TEMP"), Env("ProgramData"), Env("PUBLIC") };
         private static readonly string[] TempRoots = { Env("TEMP"), Combine(Env("LOCALAPPDATA"), "Temp"), Combine(WinDir, "Temp") };
         private static readonly string[] TrustedRoots = { WinDir, Env("ProgramFiles"), Env("ProgramFiles(x86)") };
         private static readonly string[] WindowsAppsRoot = { Combine(Env("ProgramFiles"), "WindowsApps") };
@@ -400,7 +402,7 @@ namespace AntiHvnc
                         reasons.Add(new Reason("Red", "UNSIGNED program that can create hidden desktops (" + string.Join(", ", apis) + ") - core HVNC capability"));
                 }
                 if (s.Base != "Green" && Under(p.Path, WritableRoots))
-                    reasons.Add(new Reason("Orange", "Runs from a user-writable folder (AppData / Temp / Downloads / ProgramData)"));
+                    reasons.Add(new Reason("Orange", "Runs from a user-writable folder (your user folders such as Documents or Downloads, AppData, Temp, ProgramData)"));
 
                 if (s.BaseName == "mstsc" && !Under(p.Path, SystemDirs))
                     reasons.Add(new Reason("Red", "mstsc.exe (Remote Desktop client) running outside System32: " + p.Path));
@@ -941,7 +943,7 @@ namespace AntiHvnc
                     if (apis.Count > 0)
                         reasons.Add(new Reason("Red", "UNSIGNED program that starts automatically and can create hidden desktops (" + string.Join(", ", apis) + ") - core HVNC capability"));
                     if (Under(path, WritableRoots))
-                        reasons.Add(new Reason("Orange", "Lives in a user-writable folder (AppData / Temp / Downloads / ProgramData / Desktop) - where loaders hide"));
+                        reasons.Add(new Reason("Orange", "Lives in a user-writable folder (your user folders such as Documents or Downloads, AppData, Temp, ProgramData) - where loaders hide"));
                 }
                 if (_intel.FileCount > 0)
                 {

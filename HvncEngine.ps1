@@ -397,6 +397,7 @@ Add-HvncPort 22                         'SSH'                            'Remote
 Add-HvncPort @(56001, 56002, 56003)     'PureRAT / PureHVNC C2'          'Malware'
 Add-HvncPort 2404                       'Remcos RAT default'             'Rat'
 Add-HvncPort 4782                       'Quasar RAT default'             'Rat'
+Add-HvncPort 4444                       'Metasploit / Meterpreter default' 'Rat'
 Add-HvncPort 5552                       'njRAT default'                  'Rat'
 Add-HvncPort @(6606, 7707, 8808)        'AsyncRAT / VenomRAT default'    'Rat'
 Add-HvncPort 7000                       'XWorm default'                  'Rat'
@@ -410,8 +411,8 @@ $script:HvncSystemNames      = @('svchost', 'lsass', 'services', 'wininit', 'win
                                  'taskhostw', 'sihost', 'ctfmon', 'dllhost', 'rundll32', 'conhost', 'runtimebroker',
                                  'mstsc', 'explorer', 'regsvr32', 'mshta', 'wscript', 'cscript', 'dwm', 'fontdrvhost',
                                  'lsaiso', 'wuauclt', 'userinit', 'taskmgr', 'searchindexer')
-$script:HvncWritableRoots    = @($env:LOCALAPPDATA, $env:APPDATA, $env:TEMP, $env:ProgramData, $env:PUBLIC,
-                                 (Join-Path $env:USERPROFILE 'Downloads'), (Join-Path $env:USERPROFILE 'Desktop'))
+# the whole user profile (AppData, Documents, Downloads, Desktop, ...), Temp, ProgramData and Public
+$script:HvncWritableRoots    = @($env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA, $env:TEMP, $env:ProgramData, $env:PUBLIC)
 $script:HvncTempRoots        = @($env:TEMP, (Join-Path $env:LOCALAPPDATA 'Temp'), (Join-Path $env:windir 'Temp'))
 $script:HvncTrustedRoots     = @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)})
 
@@ -651,7 +652,7 @@ function Get-HvncProcStatic($P, $ByPid) {
             }
         }
         if ($base -ne 'Green' -and (Test-HvncUnder $path $script:HvncWritableRoots)) {
-            Add-HvncReason $reasons Orange 'Runs from a user-writable folder (AppData / Temp / Downloads / ProgramData)'
+            Add-HvncReason $reasons Orange 'Runs from a user-writable folder (your user folders such as Documents or Downloads, AppData, Temp, ProgramData)'
         }
         if ($baseName -eq 'mstsc' -and -not (Test-HvncUnder $path @("$env:windir\System32", "$env:windir\SysWOW64"))) {
             Add-HvncReason $reasons Red "mstsc.exe (Remote Desktop client) running outside System32: $path"
@@ -1103,7 +1104,7 @@ function Get-HvncStartupItem($Entry) {
                     Add-HvncReason $reasons Red ("UNSIGNED program that starts automatically and can create hidden desktops ({0}) - core HVNC capability" -f ($apis -join ', '))
                 }
                 if (Test-HvncUnder $path $script:HvncWritableRoots) {
-                    Add-HvncReason $reasons Orange 'Lives in a user-writable folder (AppData / Temp / Downloads / ProgramData / Desktop) - where loaders hide'
+                    Add-HvncReason $reasons Orange 'Lives in a user-writable folder (your user folders such as Documents or Downloads, AppData, Temp, ProgramData) - where loaders hide'
                 }
             }
         }

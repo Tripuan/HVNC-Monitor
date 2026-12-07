@@ -12,7 +12,7 @@
       Mstsc          The test program runs from %TEMP% under the name mstsc.exe (Remote Desktop client
                      outside System32).
       RatPorts       The test program listens on 127.0.0.1 ports 56001 (PureRAT / PureHVNC) and
-                     4782 (Quasar RAT). Loopback only: nothing is reachable from the network.
+                     4782 (Quasar RAT) and 4444 (Metasploit / Meterpreter). Loopback only: nothing is reachable from the network.
       BrowserDebug   Microsoft Edge is started by PowerShell with a separate, empty profile in %TEMP% and
                      remote debugging on 127.0.0.1:9229. An Edge window opens; it is closed at the end.
       StartupEntry   A temporary value "HvncSimStartup" in your Run key (HKCU, this user only) points to the
@@ -279,10 +279,11 @@ try {
         Add-Expect 'Mstsc' 'Process' 'mstsc.exe' 0 'running outside System32'
     }
     if ($Scenario -contains 'RatPorts') {
-        Start-Sim 'rat-ports.exe' '--listen 56001,4782'
-        [void]$expect.Add('Network tab: rat-ports.exe listening on 56001 (PureRAT / PureHVNC) and 4782 (Quasar) = SUSPICIOUS')
+        Start-Sim 'rat-ports.exe' '--listen 56001,4782,4444'
+        [void]$expect.Add('Network tab: rat-ports.exe listening on 56001 (PureRAT / PureHVNC), 4782 (Quasar) and 4444 (Metasploit) = SUSPICIOUS')
         Add-Expect 'RatPorts' 'Connection' 'rat-ports.exe' 56001 'PureRAT / PureHVNC'
         Add-Expect 'RatPorts' 'Connection' 'rat-ports.exe' 4782 'Quasar RAT'
+        Add-Expect 'RatPorts' 'Connection' 'rat-ports.exe' 4444 'Metasploit / Meterpreter'
     }
     if ($Scenario -contains 'BrowserDebug') {
         $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |

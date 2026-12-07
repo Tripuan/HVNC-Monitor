@@ -17,6 +17,7 @@ namespace AntiHvnc.Tests
         [InlineData(56003, "Malware")]
         [InlineData(4782, "Rat")]
         [InlineData(2404, "Rat")]
+        [InlineData(4444, "Rat")]   // Metasploit / Meterpreter default, also used by many RATs
         public void KnownPortsHaveTheRightKind(int port, string kind)
         {
             Assert.True(Engine.Ports.ContainsKey(port), "port " + port + " missing");
